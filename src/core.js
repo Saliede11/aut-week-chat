@@ -41,7 +41,7 @@ const clip = (v, n) => String(v == null ? '' : v).replace(/[^\w.\- ()/+]/g, '').
 const CTRL = /[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g;
 export function cleanText(t) { return String(t == null ? '' : t).replace(CTRL, ' ').replace(/\s+/g, ' ').trim(); }
 const LINK = /https?:|www\.|\w\.(com|ir|net|org|me|io|ac)\b|t\.me|@\w{3,}/i;
-const NICK_OK = /^[\p{L}\p{N}_ ]+$/u;
+const NICK_OK = /^[\p{L}\p{N}\p{M}_ \u200c]+$/u;
 const RESERVED = /^(admin|administrator|system|moderator|مدیر|ادمین|سیستم|پشتیبان|support)$/i;
 
 export function validNick(raw) {
@@ -126,6 +126,13 @@ export function purge(db, now) {
   db.run('DELETE FROM messages WHERE ts <= ?', now - LIMITS.ttlMs);
   db.run('DELETE FROM reports WHERE msg NOT IN (SELECT id FROM messages)');
   db.run('UPDATE devices SET nick = NULL, nick_lc = NULL WHERE nick IS NOT NULL AND last_seen < ?', now - 30 * 24 * 3600 * 1000);
+}
+
+// The member asks to erase this device from the server: the device row, its messages and its reports.
+export function forget(db, d) {
+  db.run('DELETE FROM reports WHERE dev = ? OR msg IN (SELECT id FROM messages WHERE dev = ?)', d.id, d.id);
+  db.run('DELETE FROM messages WHERE dev = ?', d.id);
+  db.run('DELETE FROM devices WHERE id = ?', d.id);
 }
 
 // ---- creator tools (no message text, no nickname is ever returned here)

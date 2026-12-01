@@ -24,6 +24,7 @@ export async function api(db, now, req, env, ipHash) {
       const m = C.postMessage(db, now, d, (req.json || {}).text);
       return ok({ message: m, me: C.me(d, now) }, { broadcast: m });
     }
+    if (method === 'POST' && path === '/v1/forget') { C.forget(db, d); return ok({ ok: true }); }
     if (method === 'POST' && path === '/v1/report') return ok({ hidden: C.report(db, d, (req.json || {}).id) });
     return { status: 404, body: { error: 'not_found' } };
   } catch (e) {

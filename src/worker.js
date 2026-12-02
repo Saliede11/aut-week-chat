@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { api } from './api.js';
 import * as C from './core.js';
+import { probe } from './probe.js';
 
 const CORS = {
   'access-control-allow-origin': '*', // access is by secret token in a header, never by cookies
@@ -15,6 +16,13 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(request.url);
     if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'aut-week-chat' });
+    if (url.pathname === '/admin/probe') {
+      // feasibility check for the maintainer only: can this server reach a university site? (no credentials, no page content returned)
+      const key = (request.headers.get('authorization') || '').replace(/^Bearer /i, '');
+      if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return json({ error: 'unauthorized' }, 401);
+      const r = await probe(url.searchParams.get('url') || '');
+      return json({ ...r, colo: (request.cf && request.cf.colo) || '', country: (request.cf && request.cf.country) || '' });
+    }
     const stub = env.ROOM.get(env.ROOM.idFromName('main'));
     const h = new Headers(request.headers);
     h.delete('x-iph');

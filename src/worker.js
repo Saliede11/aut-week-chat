@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { api } from './api.js';
 import * as C from './core.js';
 import { probe } from './probe.js';
+import { loginTest } from './logintest.js';
 
 const CORS = {
   'access-control-allow-origin': '*', // access is by secret token in a header, never by cookies
@@ -22,6 +23,13 @@ export default {
       if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return json({ error: 'unauthorized' }, 401);
       const r = await probe(url.searchParams.get('url') || '');
       return json({ ...r, colo: (request.cf && request.cf.colo) || '', country: (request.cf && request.cf.country) || '' });
+    }
+    if (url.pathname === '/admin/login-test' && request.method === 'POST') {
+      // one-off maintainer test with the maintainer's own account: nothing is stored, logged or returned except states and flags
+      const key = (request.headers.get('authorization') || '').replace(/^Bearer /i, '');
+      if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return json({ error: 'unauthorized' }, 401);
+      let b = {}; try { b = await request.json(); } catch (e) { b = {}; }
+      return json(await loginTest({ user: String(b.user || ''), pass: String(b.pass || ''), group: b.group, rest: b.rest }));
     }
     const stub = env.ROOM.get(env.ROOM.idFromName('main'));
     const h = new Headers(request.headers);

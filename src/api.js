@@ -12,8 +12,10 @@ export async function api(db, now, req, env, ipHash) {
       const r = await C.register(db, now, { platform: b.platform, os: b.os, app: b.app }, ipHash);
       return ok({ token: r.token, id: r.id, me: C.me({ nick: '', qused: 0 }, now) });
     }
+    if (path.startsWith('/relay/')) return await relay(db, now, req, ipHash);
     if (!path.startsWith('/v1/')) return { status: 404, body: { error: 'not_found' } };
-    const d = await C.auth(db, now, (req.headers.get('authorization') || '').replace(/^Bearer /i, ''));
+    const d = await who(db, now, req, env);
+    if (path === '/v1/tg' && (method === 'POST' || method === 'GET')) return ok({ me: C.me(d, now) });
     if (method === 'GET' && path === '/v1/me') return ok({ me: C.me(d, now) });
     if (method === 'POST' && path === '/v1/nick') { C.setNick(db, d, (req.json || {}).nick); return ok({ me: C.me(d, now) }); }
     if (method === 'GET' && path === '/v1/messages') {
@@ -31,6 +33,21 @@ export async function api(db, now, req, env, ipHash) {
     if (e instanceof C.ChatError) return { status: e.status, body: { error: e.code, ...e.extra } };
     return { status: 500, body: { error: 'server' } };
   }
+}
+
+// a request is either signed in with Telegram (header x-tg-init) or carries the old device token
+export async function who(db, now, req, env) {
+  const init = req.headers.get('x-tg-init');
+  if (init) return C.tgAuth(db, now, init, env, { platform: req.headers.get('x-aw-platform'), os: req.headers.get('x-aw-os'), app: req.headers.get('x-aw-app') });
+  return C.auth(db, now, (req.headers.get('authorization') || '').replace(/^Bearer /i, ''));
+}
+
+async function relay(db, now, req, ipHash) {
+  const pair = req.path.slice('/relay/'.length);
+  if (req.method === 'PUT') { await C.relayPut(db, now, pair, (req.json || {}).b, ipHash); return ok({ ok: true }, { relayPut: true }); }
+  if (req.method === 'GET') { const r = await C.relayGet(db, now, pair); return ok({ b: r.b, ts: r.ts }); }
+  if (req.method === 'DELETE') { await C.relayDel(db, pair); return ok({ ok: true }); }
+  return { status: 405, body: { error: 'method' } };
 }
 
 async function admin(db, now, req, env) {

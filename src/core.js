@@ -10,6 +10,8 @@ export const LIMITS = {
   nickMin: 2, nickMax: 20,
   maxFetch: 200,
   registerPerIpDay: 40,
+  tgMaxAgeSec: 24 * 3600, // how old a Telegram launch signature may be
+  relayTtlMs: 30 * 60 * 1000, relayMax: 1400000, relayMaxRows: 300, relayGapMs: 3000, relayPutPerIpDay: 200,
 };
 
 const TEHRAN_MS = 3.5 * 3600 * 1000; // Iran has no daylight saving time since 2022
@@ -30,6 +32,11 @@ export function migrate(db) {
     ts INTEGER NOT NULL, reports INTEGER DEFAULT 0)`);
   db.run(`CREATE TABLE IF NOT EXISTS reports(msg INTEGER, dev TEXT, PRIMARY KEY(msg, dev))`);
   db.run(`CREATE TABLE IF NOT EXISTS ipday(day TEXT, h TEXT, n INTEGER, PRIMARY KEY(day, h))`);
+  // encrypted hand-over box between the browser tab and the Telegram Mini App (the server never has the key)
+  db.run('CREATE TABLE IF NOT EXISTS relay(h TEXT PRIMARY KEY, b TEXT NOT NULL, ts INTEGER NOT NULL)');
+  // Telegram accounts: tg = one-way hash of the Telegram user id (the id itself is never stored)
+  try { db.run('ALTER TABLE devices ADD COLUMN tg TEXT'); } catch (e) { /* column already there */ }
+  db.run('CREATE UNIQUE INDEX IF NOT EXISTS devices_tg ON devices(tg)');
 }
 
 // ---- helpers
@@ -73,10 +80,57 @@ export async function auth(db, now, token) {
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw new ChatError('unauthorized', 401);
   const d = db.all('SELECT * FROM devices WHERE tok = ?', await sha256(token))[0];
   if (!d) throw new ChatError('unauthorized', 401);
+  return touch(db, now, d);
+}
+
+function touch(db, now, d) {
   if (d.banned) throw new ChatError('banned', 403);
   if (d.qday !== dayKey(now)) { d.qday = dayKey(now); d.qused = 0; db.run('UPDATE devices SET qday = ?, qused = 0 WHERE id = ?', d.qday, d.id); }
   if (now - d.last_seen > 60000) { db.run('UPDATE devices SET last_seen = ? WHERE id = ?', now, d.id); d.last_seen = now; }
   return d;
+}
+
+// ---- Telegram sign-in. The Mini App hands us `initData`; Telegram signs it with a key made from the bot token.
+const enc = (s) => new TextEncoder().encode(s);
+async function hmac(key, data) {
+  const k = await crypto.subtle.importKey('raw', typeof key === 'string' ? enc(key) : key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, typeof data === 'string' ? enc(data) : data));
+}
+function sameText(a, b) { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
+
+export async function verifyInitData(initData, botToken, now) {
+  if (!botToken) throw new ChatError('tg_not_configured', 503);
+  if (typeof initData !== 'string' || initData.length < 20 || initData.length > 4096) throw new ChatError('bad_tg', 401);
+  let params;
+  try { params = new URLSearchParams(initData); } catch (e) { throw new ChatError('bad_tg', 401); }
+  const given = params.get('hash');
+  if (!given || !/^[0-9a-f]{64}$/.test(given)) throw new ChatError('bad_tg', 401);
+  const rows = [];
+  params.forEach((v, k) => { if (k !== 'hash') rows.push(k + '=' + v); });
+  rows.sort();
+  const secret = await hmac('WebAppData', botToken);
+  const calc = hex(await hmac(secret, rows.join('\n')));
+  if (!sameText(calc, given)) throw new ChatError('bad_tg', 401);
+  const at = Number(params.get('auth_date'));
+  if (!Number.isFinite(at) || now / 1000 - at > LIMITS.tgMaxAgeSec || at - now / 1000 > 300) throw new ChatError('tg_expired', 401);
+  let u; try { u = JSON.parse(params.get('user') || ''); } catch (e) { u = null; }
+  if (!u || !Number.isSafeInteger(u.id) || u.is_bot) throw new ChatError('bad_tg', 401);
+  return { tg: hex(await hmac('aw-tg|' + botToken, String(u.id))).slice(0, 32) };
+}
+
+export async function tgAuth(db, now, initData, env, info = {}) {
+  const { tg } = await verifyInitData(initData, env.BOT_TOKEN, now);
+  let d = db.all('SELECT * FROM devices WHERE tg = ?', tg)[0];
+  const day = dayKey(now);
+  if (!d) {
+    db.run('INSERT INTO devices(id, tok, tg, platform, os, app, first_seen, last_seen, qday, qused) VALUES(?,?,?,?,?,?,?,?,?,0)',
+      randomHex(8), randomHex(32), tg, clip(info.platform, 16), clip(info.os, 24), clip(info.app, 16), now, now, day);
+    d = db.all('SELECT * FROM devices WHERE tg = ?', tg)[0];
+  } else {
+    const p = info.platform ? clip(info.platform, 16) : d.platform, o = info.os ? clip(info.os, 24) : d.os, a = info.app ? clip(info.app, 16) : d.app;
+    if (p !== d.platform || o !== d.os || a !== d.app) { db.run('UPDATE devices SET platform = ?, os = ?, app = ? WHERE id = ?', p, o, a, d.id); d.platform = p; d.os = o; d.app = a; }
+  }
+  return touch(db, now, d);
 }
 
 export const me = (d, now) => ({ nick: d.nick || '', remaining: Math.max(0, LIMITS.dailyChars - d.qused), limit: LIMITS.dailyChars, resetAt: nextDayStart(now) });
@@ -123,9 +177,41 @@ export function report(db, d, msgId) {
 
 // Delete what is older than 24 h (messages) and report rows of deleted messages; free nicknames of devices unseen for 30 days.
 export function purge(db, now) {
+  db.run('DELETE FROM relay WHERE ts <= ?', now - LIMITS.relayTtlMs);
   db.run('DELETE FROM messages WHERE ts <= ?', now - LIMITS.ttlMs);
   db.run('DELETE FROM reports WHERE msg NOT IN (SELECT id FROM messages)');
   db.run('UPDATE devices SET nick = NULL, nick_lc = NULL WHERE nick IS NOT NULL AND last_seen < ?', now - 30 * 24 * 3600 * 1000);
+}
+
+// ---- relay: a short-lived box. The Mini App makes a secret pairing id and a key; the browser tab puts an encrypted
+// package into the box under the pairing id; the Mini App takes it out and decrypts it. The key never reaches this server.
+export async function relayPut(db, now, pair, blob, ipHash) {
+  if (typeof pair !== 'string' || !/^[0-9a-f]{32}$/.test(pair)) throw new ChatError('bad_pair');
+  if (typeof blob !== 'string' || !blob.length || blob.length > LIMITS.relayMax || !/^[A-Za-z0-9_-]+$/.test(blob)) throw new ChatError('bad_blob');
+  db.run('DELETE FROM relay WHERE ts <= ?', now - LIMITS.relayTtlMs);
+  const h = await sha256(pair);
+  const old = db.all('SELECT ts FROM relay WHERE h = ?', h)[0];
+  if (old && now - old.ts < LIMITS.relayGapMs) throw new ChatError('slow_down', 429);
+  if (!old && db.all('SELECT COUNT(*) AS n FROM relay')[0].n >= LIMITS.relayMaxRows) throw new ChatError('busy', 503);
+  if (ipHash) {
+    const day = dayKey(now), key = 'p' + ipHash;
+    db.run('DELETE FROM ipday WHERE day <> ?', day);
+    const row = db.all('SELECT n FROM ipday WHERE day = ? AND h = ?', day, key)[0];
+    if (row && row.n >= LIMITS.relayPutPerIpDay) throw new ChatError('too_many_requests', 429);
+    if (row) db.run('UPDATE ipday SET n = n + 1 WHERE day = ? AND h = ?', day, key); else db.run('INSERT INTO ipday(day, h, n) VALUES(?, ?, 1)', day, key);
+  }
+  db.run('INSERT OR REPLACE INTO relay(h, b, ts) VALUES(?, ?, ?)', h, blob, now);
+}
+export async function relayGet(db, now, pair) {
+  if (typeof pair !== 'string' || !/^[0-9a-f]{32}$/.test(pair)) throw new ChatError('bad_pair');
+  db.run('DELETE FROM relay WHERE ts <= ?', now - LIMITS.relayTtlMs);
+  const r = db.all('SELECT b, ts FROM relay WHERE h = ?', await sha256(pair))[0];
+  if (!r) throw new ChatError('empty_box', 404);
+  return r;
+}
+export async function relayDel(db, pair) {
+  if (typeof pair !== 'string' || !/^[0-9a-f]{32}$/.test(pair)) throw new ChatError('bad_pair');
+  db.run('DELETE FROM relay WHERE h = ?', await sha256(pair));
 }
 
 // The member asks to erase this device from the server: the device row, its messages and its reports.

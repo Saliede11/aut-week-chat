@@ -4,8 +4,8 @@ import * as C from './core.js';
 
 const CORS = {
   'access-control-allow-origin': '*', // access is by secret token in a header, never by cookies
-  'access-control-allow-headers': 'authorization, content-type',
-  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'authorization, content-type, x-tg-init, x-aw-platform, x-aw-os, x-aw-app',
+  'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'access-control-max-age': '86400',
 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...CORS } });
@@ -18,7 +18,7 @@ export default {
     const stub = env.ROOM.get(env.ROOM.idFromName('main'));
     const h = new Headers(request.headers);
     h.delete('x-iph');
-    if (url.pathname === '/v1/register') {
+    if (url.pathname === '/v1/register' || (url.pathname.startsWith('/relay/') && request.method === 'PUT')) {
       // only a one-day hash of the address is kept (to slow down mass sign-ups); the address itself is never stored
       const ip = request.headers.get('cf-connecting-ip') || '';
       h.set('x-iph', (await C.sha256(ip + '|' + C.dayKey(Date.now()) + '|' + (env.ADMIN_KEY || ''))).slice(0, 24));
@@ -50,7 +50,7 @@ export class Room extends DurableObject {
 
   async alarm() {
     C.purge(this.db, Date.now());
-    if (this.db.all('SELECT 1 AS x FROM messages LIMIT 1').length) await this.ensureAlarm();
+    if (this.db.all('SELECT 1 AS x FROM messages LIMIT 1').length || this.db.all('SELECT 1 AS x FROM relay LIMIT 1').length) await this.ensureAlarm();
   }
 
   async fetch(request) {
@@ -62,9 +62,10 @@ export class Room extends DurableObject {
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     let body = null;
-    if (request.method === 'POST') { try { body = await request.json(); } catch (e) { body = {}; } }
+    if (request.method === 'POST' || request.method === 'PUT') { try { body = await request.json(); } catch (e) { body = {}; } }
     const r = await api(this.db, Date.now(), { method: request.method, path: url.pathname, search: url.searchParams, headers: request.headers, json: body }, this.env, request.headers.get('x-iph'));
-    if (r.broadcast) { this.bcast({ t: 'msg', m: r.broadcast }); await this.ensureAlarm(); }
+    if (r.broadcast) this.bcast({ t: 'msg', m: r.broadcast });
+    if (r.broadcast || r.relayPut) await this.ensureAlarm();
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   }
 
@@ -77,14 +78,16 @@ export class Room extends DurableObject {
     try {
       if (m.t === 'ping') { reply({ t: 'pong' }); return; }
       if (m.t === 'auth') {
-        const d = await C.auth(this.db, now, m.token);
-        ws.serializeAttachment({ tok: m.token });
+        const d = typeof m.init === 'string' && m.init
+          ? await C.tgAuth(this.db, now, m.init, this.env, { platform: m.platform, os: m.os, app: m.app })
+          : await C.auth(this.db, now, m.token);
+        ws.serializeAttachment(typeof m.init === 'string' && m.init ? { init: m.init } : { tok: m.token });
         reply({ t: 'ready', me: C.me(d, now), messages: C.listMessages(this.db, now, m.since) });
         return;
       }
       const att = ws.deserializeAttachment();
-      if (!att || !att.tok) { reply({ t: 'error', code: 'unauthorized' }); return; }
-      const d = await C.auth(this.db, now, att.tok);
+      if (!att || !(att.tok || att.init)) { reply({ t: 'error', code: 'unauthorized' }); return; }
+      const d = att.init ? await C.tgAuth(this.db, now, att.init, this.env) : await C.auth(this.db, now, att.tok);
       if (m.t === 'send') {
         const msg = C.postMessage(this.db, now, d, m.text);
         this.bcast({ t: 'msg', m: msg });

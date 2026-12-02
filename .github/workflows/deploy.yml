@@ -14,6 +14,7 @@ jobs:
       - run: node --experimental-sqlite test/test_core.mjs
       - run: node --experimental-sqlite test/test_tg.mjs
       - run: node test/test_probe.mjs
+      - run: node test/test_login.mjs
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -39,7 +39,7 @@ const T = (cred) => loginTest(cred, { fetch: f, allow: (h) => h.endsWith('aut.ac
 
 let r = await T({ user: 'stu', pass: 's3cret!&=' });
 assert.equal(r.state, 'ok'); assert.equal(r.home.logout, true); assert.equal(r.reserve.hasTable, true); assert.equal(r.reserve.status, 200);
-assert.ok(r.steps.some((s) => s.url.startsWith('accounts.aut.ac.ir')));
+assert.ok(r.steps.some((s) => s.url && s.url.startsWith('accounts.aut.ac.ir')));
 assert.ok(!JSON.stringify(r).includes('s3cret'), 'password never echoed');
 r = await T({ user: 'stu', pass: 'wrong' });
 assert.equal(r.state, 'rejected');

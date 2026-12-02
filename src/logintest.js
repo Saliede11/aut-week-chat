@@ -45,22 +45,31 @@ export function parseLoginForm(html, base) {
   return null;
 }
 
-export async function loginTest({ user, pass, group = '28', rest = '14' }, { fetch: f = fetch, allow = allowHost, start = 'https://food.aut.ac.ir/', timeoutMs = 10000 } = {}) {
+export async function loginTest({ user, pass, group = '28', rest = '14' }, { fetch: f = fetch, allow = allowHost, start = 'https://food.aut.ac.ir/', timeoutMs = 30000 } = {}) {
   const t0 = Date.now();
   if (!user || !pass) return { state: 'bad_request' };
   const jar = new Jar(), steps = [];
+  let phase = 'start';
   const hop = async (url, opt = {}) => {
     let cur = new URL(url), method = opt.method || 'GET', body = opt.body, res;
     for (let i = 0; i < 10; i++) {
       if (cur.protocol !== 'https:' || !allow(cur.hostname)) { steps.push({ url: cur.host + cur.pathname, skipped: 'outside_allowlist' }); return { res: null, url: cur, text: '' }; }
       const headers = { 'user-agent': UA, accept: 'text/html,*/*;q=0.8', 'accept-language': 'fa,en;q=0.7', ...(opt.headers || {}) };
       const ck = jar.header(cur.host); if (ck) headers.cookie = ck;
-      res = await f(cur.href, { method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+      phase = 'fetch ' + cur.host + cur.pathname;
+      const th = Date.now();
+      const init = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) };
+      if (body !== undefined) init.body = body;
+      res = await f(cur.href, init);
+      steps.push({ t: 'headers', ms: Date.now() - th });
       jar.put(cur.host, res.headers.getSetCookie ? res.headers.getSetCookie() : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []));
       steps.push({ url: cur.host + cur.pathname, status: res.status });
       const loc = res.headers.get('location');
       if (res.status >= 300 && res.status < 400 && loc) { cur = new URL(loc, cur); method = 'GET'; body = undefined; opt = { ...opt, headers: { ...(opt.headers || {}) } }; delete opt.headers['content-type']; continue; }
-      return { res, url: cur, text: (await res.text()).slice(0, 400000) };
+      phase = 'body ' + cur.host + cur.pathname;
+      const text = (await res.text()).slice(0, 400000);
+      steps.push({ t: 'body', ms: Date.now() - th, bytes: text.length });
+      return { res, url: cur, text };
     }
     return { res: null, url: cur, text: '' };
   };
@@ -87,6 +96,6 @@ export async function loginTest({ user, pass, group = '28', rest = '14' }, { fet
     const reserve = rr.res ? { status: rr.res.status, bytes: rr.text.length, hasTable: rr.text.includes('summeryTable'), redirectedAway: rr.url.host !== 'food.aut.ac.ir' } : null;
     return { state: 'ok', steps, home, reserve, ms: Date.now() - t0 };
   } catch (e) {
-    return { state: e && e.name === 'TimeoutError' ? 'timeout' : 'error', steps, ms: Date.now() - t0 };
+    return { state: e && e.name === 'TimeoutError' ? 'timeout' : 'error', phase, err: String((e && e.name) || '') + ': ' + String((e && e.message) || '').replace(/\s+/g, ' ').slice(0, 120), steps, ms: Date.now() - t0 };
   }
 }

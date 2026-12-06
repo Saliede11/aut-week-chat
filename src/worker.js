@@ -1,8 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { api } from './api.js';
 import * as C from './core.js';
-import { probe } from './probe.js';
-import { loginTest } from './logintest.js';
+import { reply, hookOk, setup, tgApi, DEFAULT_WEB_URL } from './bot.js';
 
 const CORS = {
   'access-control-allow-origin': '*', // access is by secret token in a header, never by cookies
@@ -17,19 +16,22 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(request.url);
     if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'aut-week-chat' });
-    if (url.pathname === '/admin/probe') {
-      // feasibility check for the maintainer only: can this server reach a university site? (no credentials, no page content returned)
+    const adminOk = async () => {
       const key = (request.headers.get('authorization') || '').replace(/^Bearer /i, '');
-      if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return json({ error: 'unauthorized' }, 401);
-      const r = await probe(url.searchParams.get('url') || '');
-      return json({ ...r, colo: (request.cf && request.cf.colo) || '', country: (request.cf && request.cf.country) || '' });
+      return !!env.ADMIN_KEY && !!key && (await C.sha256(key)) === (await C.sha256(env.ADMIN_KEY));
+    };
+    if (url.pathname === '/tg/hook' && request.method === 'POST') {
+      // Telegram -> our bot. Only updates that carry the secret we set are accepted. Nothing is stored or logged.
+      if (!(await hookOk(request.headers.get('x-telegram-bot-api-secret-token'), env.BOT_TOKEN))) return json({ error: 'unauthorized' }, 401);
+      let update = null; try { update = await request.json(); } catch (e) { update = null; }
+      const r = reply(update, env.WEB_URL || DEFAULT_WEB_URL);
+      if (r) await tgApi(env.BOT_TOKEN, 'sendMessage', r);
+      return json({ ok: true }); // always 200, so Telegram never retries
     }
-    if (url.pathname === '/admin/login-test' && request.method === 'POST') {
-      // one-off maintainer test with the maintainer's own account: nothing is stored, logged or returned except states and flags
-      const key = (request.headers.get('authorization') || '').replace(/^Bearer /i, '');
-      if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return json({ error: 'unauthorized' }, 401);
-      let b = {}; try { b = await request.json(); } catch (e) { b = {}; }
-      return json(await loginTest({ user: String(b.user || ''), pass: String(b.pass || ''), group: b.group, rest: b.rest }));
+    if (url.pathname === '/admin/tg-setup' && request.method === 'POST') {
+      if (!(await adminOk())) return json({ error: 'unauthorized' }, 401);
+      if (!env.BOT_TOKEN) return json({ error: 'tg_not_configured' }, 400);
+      return json(await setup({ token: env.BOT_TOKEN, webUrl: env.WEB_URL || DEFAULT_WEB_URL, hookUrl: url.origin + '/tg/hook' }));
     }
     const stub = env.ROOM.get(env.ROOM.idFromName('main'));
     const h = new Headers(request.headers);

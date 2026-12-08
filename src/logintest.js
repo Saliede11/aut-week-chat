@@ -1,6 +1,3 @@
-// One-off feasibility test (admin only): can this server sign in through the university's CAS page and read the
-// food site's weekly table, using the maintainer's OWN account? The password is used for this one request only:
-// it is never stored, never logged and never returned. The answer holds only states, status codes and yes/no flags.
 import { allowHost } from './probe.js';
 
 const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
@@ -90,7 +87,6 @@ export async function loginTest({ user, pass, group = '28', rest = '14' }, { fet
     if (again) return { state: again.captcha ? 'captcha_after_submit' : 'rejected', steps, finalHost: sent.url.host, ms: Date.now() - t0 };
     if (sent.url.host !== 'food.aut.ac.ir') return { state: 'unexpected', steps, finalHost: sent.url.host, ms: Date.now() - t0 };
     const home = { status: sent.res.status, bytes: sent.text.length, logout: /logout|خروج/i.test(sent.text), groupSelect: /personGroup/i.test(sent.text) };
-    // the same read-only call the site makes itself when a week is shown
     const body = new URLSearchParams({ personGroupId: String(group), restId: String(rest), isKiosk: 'false' }).toString();
     const rr = await hop('https://food.aut.ac.ir/Reserves/GetCurrentReservePage', { method: 'POST', body, headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', 'x-requested-with': 'XMLHttpRequest' } });
     const reserve = rr.res ? { status: rr.res.status, bytes: rr.text.length, hasTable: rr.text.includes('summeryTable'), redirectedAway: rr.url.host !== 'food.aut.ac.ir' } : null;

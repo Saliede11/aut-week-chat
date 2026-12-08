@@ -1,12 +1,8 @@
-// The Telegram bot's own small part: it answers /start, /help and /privacy with a short message and an "open the app" button,
-// and sets up its own menu, commands and description (one admin call), so nothing has to be done by hand in @BotFather.
-// It keeps nothing: no chat id, no user id and no message text is stored or logged.
 import { sha256 } from './core.js';
 
 export const DEFAULT_WEB_URL = 'https://saliede11.github.io/aut-week-web/';
 export const MENU_TITLE = 'برنامه هفتگی';
 
-// Telegram sends this value back in a header with every update; only our own setup call knows it (it derives from the token)
 export async function hookSecret(token) { return (await sha256('aw-hook|' + token)).slice(0, 48); }
 export async function hookOk(headerValue, token) {
   if (!token || !headerValue) return false;
@@ -20,7 +16,6 @@ const TEXT = {
   other: 'برای باز کردن برنامه، دکمهٔ زیر را بزنید. دستورها: /help و /privacy',
 };
 
-// returns the message to send back, or null (groups, channels, edits and other updates are ignored)
 export function reply(update, webUrl = DEFAULT_WEB_URL) {
   const m = update && update.message;
   if (!m || !m.chat || m.chat.type !== 'private' || typeof m.text !== 'string') return null;
@@ -43,7 +38,6 @@ export async function tgApi(token, method, payload, f = fetch) {
   }
 }
 
-// one admin call that configures the bot: webhook, commands, menu button and texts
 export async function setup({ token, webUrl = DEFAULT_WEB_URL, hookUrl }, f = fetch) {
   const secret = await hookSecret(token);
   const calls = [

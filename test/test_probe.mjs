@@ -13,7 +13,6 @@ const srv = http.createServer((q, r) => {
 }).listen(0);
 await new Promise((ok) => srv.on('listening', ok));
 const port = srv.address().port;
-// the probe is https-only; route its calls to the local http server
 const f = (href, o) => fetch(href.replace('https://', 'http://').replace(/^(http:\/\/[^/]+)/, 'http://127.0.0.1:' + port), o);
 const allow = (h) => h === 'x.aut.ac.ir';
 const P = (p, extra = {}) => probe('https://x.aut.ac.ir' + p, { fetch: f, allow, timeoutMs: 800, ...extra });

@@ -1,0 +1,246 @@
+// Self-contained RTL Persian Admin Panel served at GET /admin (authenticated by ADMIN_KEY in sessionStorage)
+export const ADMIN_HTML = `<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>پنل مدیریت PolyCobs</title>
+<style>
+@import url('https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css');
+:root{--bg:#0a0b10;--s1:#151620;--s2:#1c1e2b;--ink:#f2f4fb;--mut:#8e95ad;--line:#282b3d;--acc:#a78bfa;--acc2:#7c5cfa;--ok:#34d399;--bad:#fb7185;--warn:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Vazirmatn',system-ui,Tahoma,sans-serif;font-size:14px;line-height:1.65}
+.wrap{max-width:960px;margin:0 auto;padding:18px 16px 48px;display:flex;flex-direction:column;gap:14px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:20px;font-weight:800;display:flex;align-items:center;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.card h2{margin:0;font-size:15.5px;font-weight:700}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.stat{background:var(--s2);border:1px solid var(--line);border-radius:14px;padding:12px}
+.stat small{display:block;font-size:11.5px;color:var(--mut)}
+.stat strong{display:block;font-size:24px;font-weight:800;color:var(--acc);font-variant-numeric:tabular-nums}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,textarea,button{font-family:inherit;font-size:13.5px}
+input,textarea{background:var(--s2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:9px 12px;width:100%;min-width:0}
+.btn{border:0;border-radius:999px;background:var(--acc);color:#120e24;font-weight:700;padding:8px 16px;min-height:38px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.sec{background:var(--s2);color:var(--ink);border:1px solid var(--line)}
+.btn.bad{background:#3d1620;color:var(--bad);border:1px solid #6b2234}
+.btn.ok{background:#0b2d20;color:var(--ok);border:1px solid #185c42}
+.btn.sm{min-height:30px;padding:4px 11px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:default}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{border:1px solid var(--line);background:var(--s1);color:var(--mut);border-radius:999px;padding:6px 14px;cursor:pointer;font-weight:600}
+.tabs button.on{background:#27214a;border-color:#6e58d6;color:var(--acc)}
+.list{display:flex;flex-direction:column;gap:8px}
+.item{background:var(--s2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.item-top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--mut)}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#27214a;color:var(--acc)}
+.pill.bad{background:#3d1620;color:var(--bad)}
+.pill.ok{background:#0b2d20;color:var(--ok)}
+.pill.warn{background:#38290b;color:var(--warn)}
+.msg{font-size:12.5px;min-height:1.2em;color:var(--mut)}
+.msg.err{color:var(--bad)}.msg.ok{color:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:start}
+th{color:var(--mut);font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><span class="dot"></span>پنل مدیریت ربات و چت PolyCobs</h1>
+    <div class="row" id="hdrAct" hidden>
+      <button class="btn sec sm" id="refreshBtn" type="button">به‌روزرسانی</button>
+      <button class="btn bad sm" id="logoutBtn" type="button">خروج</button>
+    </div>
+  </header>
+
+  <section class="card" id="loginCard">
+    <h2>ورود مدیر</h2>
+    <p class="msg">کلید مدیریت (<b>ADMIN_KEY</b>) تنظیم‌شده در Cloudflare Secrets را وارد کنید.</p>
+    <form id="loginForm" class="row">
+      <input id="keyInp" type="password" dir="ltr" placeholder="ADMIN_KEY" autocomplete="current-password" style="flex:1">
+      <button class="btn" type="submit">ورود به پنل</button>
+    </form>
+    <div class="msg err" id="loginErr"></div>
+  </section>
+
+  <main id="panel" hidden>
+    <div class="tabs" id="nav">
+      <button type="button" data-t="overview" class="on">آمار و اعلان</button>
+      <button type="button" data-t="messages">مدیریت پیام‌ها</button>
+      <button type="button" data-t="devices">دستگاه‌ها و مسدودسازی</button>
+      <button type="button" data-t="bot">ربات و شبکه دانشگاه</button>
+    </div>
+
+    <section id="tab-overview" class="list">
+      <div class="grid4" id="statsGrid"></div>
+      <div class="card">
+        <h2>ارسال اعلان رسمی در چت</h2>
+        <p class="msg">پیام با برچسب «مدیریت» در چت و نوار پیش‌نمایش صفحه هفته نمایش داده می‌شود (تا ۲۴۰ نویسه).</p>
+        <form id="annForm" class="row">
+          <input id="annInp" maxlength="240" placeholder="مثلاً: اطلاعیه مهم درباره ساعت سلف یا بروزرسانی برنامه..." style="flex:1">
+          <button class="btn" type="submit">ارسال اعلان</button>
+        </form>
+        <div class="msg" id="annMsg"></div>
+      </div>
+      <div class="card">
+        <h2>تفکیک پلتفرم و نسخه اپ</h2>
+        <div id="breakdown" class="row"></div>
+      </div>
+    </section>
+
+    <section id="tab-messages" class="card" hidden>
+      <div class="row" style="justify-content:space-between">
+        <h2>پیام‌های فعال و گزارش‌ها (۲۴ ساعت اخیر)</h2>
+        <button class="btn bad sm" id="clearMsgsBtn" type="button">پاکسازی همه پیام‌ها</button>
+      </div>
+      <div class="msg" id="msgNotice"></div>
+      <div class="list" id="msgList"></div>
+    </section>
+
+    <section id="tab-devices" class="card" hidden>
+      <h2>دستگاه‌ها و اکانت‌ها (بدون ذخیره نام واقعی یا شماره دانشجویی)</h2>
+      <div class="msg" id="devNotice"></div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>شناسه</th><th>پلتفرم / سیستم‌عامل</th><th>آخرین فعالیت</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+          <tbody id="devBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-bot" class="list" hidden>
+      <div class="card">
+        <h2>راه‌اندازی خودکار ربات تلگرام (Bot Setup)</h2>
+        <p class="msg">تنظیم Webhook، دکمه منو، دستورات و توضیحات ربات با یک کلیک.</p>
+        <form id="tgForm" class="row">
+          <input id="webUrlInp" dir="ltr" placeholder="https://saliede11.github.io/aut-week-web/" style="flex:1">
+          <button class="btn" type="submit">اعمال تنظیمات ربات</button>
+        </form>
+        <pre id="tgOut" dir="ltr" style="margin:0;font-size:11.5px;color:var(--mut);overflow-x:auto"></pre>
+      </div>
+      <div class="card">
+        <h2>بررسی دسترسی شبکه به سامانه‌های دانشگاه</h2>
+        <div class="row">
+          <input id="probeUrlInp" dir="ltr" value="https://food.aut.ac.ir/" style="flex:1">
+          <button class="btn sec" id="probeBtn" type="button">تست اتصال</button>
+        </div>
+        <pre id="probeOut" dir="ltr" style="margin:0;font-size:11.5px;color:var(--mut);overflow-x:auto"></pre>
+      </div>
+      <div class="card">
+        <h2>بررسی سلامت سرور همگام‌سازی مستقیم (VPS / Tunnel)</h2>
+        <div class="row">
+          <input id="syncCheckInp" dir="ltr" placeholder="https://sync.yourdomain.ir" style="flex:1">
+          <button class="btn sec" id="syncCheckBtn" type="button">تست /health</button>
+        </div>
+        <div class="msg" id="syncCheckMsg"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const fa=s=>String(s).replace(/\\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
+const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let KEY=sessionStorage.getItem('pc_admin_key')||'',curTab='overview';
+
+async function req(path,method,body){
+  const r=await fetch(path,{method:method||'GET',headers:{'content-type':'application/json','authorization':'Bearer '+KEY},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(r.status===401){sessionStorage.removeItem('pc_admin_key');KEY='';showLogin('کلید مدیریت نادرست است.');throw new Error('401');}
+  return {ok:r.ok,status:r.status,body:j};
+}
+function showLogin(err){
+  $('loginCard').hidden=false;$('panel').hidden=true;$('hdrAct').hidden=true;
+  $('loginErr').textContent=err||'';
+}
+function fmtDate(ms){
+  if(!ms)return '—';
+  try{return new Intl.DateTimeFormat('fa-IR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(ms));}catch(_){return new Date(ms).toLocaleString();}
+}
+async function loadAll(){
+  $('loginCard').hidden=true;$('panel').hidden=false;$('hdrAct').hidden=false;
+  const [st,ms,dv]=await Promise.all([req('/admin/stats'),req('/admin/messages'),req('/admin/devices')]);
+  if(st.ok){
+    const s=st.body;
+    $('statsGrid').innerHTML=[
+      ['کل اکانت‌ها',s.devices],['فعال ۲۴ ساعت',s.activeToday],['فعال ۷ روز',s.active7d],
+      ['دارای نام مستعار',s.withNick],['پیام‌های فعال',s.messagesNow],['مجموع لایک‌ها',s.likesNow||0],
+      ['پیام گزارش‌شده',s.reportedMessages||0],['مسدودشده‌ها',s.banned]
+    ].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+fa(x[1])+'</strong></div>').join('');
+    if(!$('webUrlInp').value&&s.webUrl)$('webUrlInp').value=s.webUrl;
+    $('breakdown').innerHTML=[...(s.byPlatform||[]).map(x=>['پلتفرم: '+(x.k||'—'),x.n]),...(s.byOs||[]).slice(0,8).map(x=>[x.k||'—',x.n])]
+      .map(x=>'<span class="pill">'+esc(x[0])+' ('+fa(x[1])+')</span>').join('')||'<span class="msg">داده‌ای نیست</span>';
+  }
+  if(ms.ok){
+    const list=ms.body.messages||[];
+    $('msgList').innerHTML=list.length?list.map(m=>
+      '<div class="item"><div class="item-top"><span><b>'+esc(m.nick)+'</b>'+(m.isAdmin?' <span class="pill ok">مدیریت</span>':'')+' · شناسه کاربر: <code>'+esc(m.dev)+'</code></span><span>'+fmtDate(m.ts)+' · ❤️ '+fa(m.likes||0)+(m.reports?' · <span class="pill bad">🚩 '+fa(m.reports)+' گزارش</span>':'')+'</span></div>'+
+      '<div>'+esc(m.text)+'</div>'+
+      '<div class="row"><button class="btn bad sm" data-delmsg="'+m.id+'" type="button">حذف پیام</button>'+(!m.isAdmin?'<button class="btn sec sm" data-bandev="'+esc(m.dev)+'" type="button">مسدود کردن کاربر</button><button class="btn sec sm" data-resetnick="'+esc(m.dev)+'" type="button">ریست نام مستعار</button>':'')+'</div></div>'
+    ).join(''):'<div class="msg">هیچ پیام فعالی در ۲۴ ساعت اخیر نیست.</div>';
+  }
+  if(dv.ok){
+    const list=dv.body.devices||[];
+    $('devBody').innerHTML=list.map(d=>
+      '<tr><td><code>'+esc(d.id)+'</code></td><td>'+esc((d.platform||'—')+' · '+(d.os||'—'))+'</td><td>'+fmtDate(d.lastSeen)+'</td>'+
+      '<td>'+(d.banned?'<span class="pill bad">مسدود</span>':'<span class="pill ok">آزاد</span>')+'</td>'+
+      '<td class="row">'+(d.banned?'<button class="btn ok sm" data-unban="'+esc(d.id)+'" type="button">رفع مسدودیت</button>':'<button class="btn bad sm" data-bandev="'+esc(d.id)+'" type="button">مسدود</button>')+
+      '<button class="btn sec sm" data-resetnick="'+esc(d.id)+'" type="button">حذف نام مستعار</button></td></tr>'
+    ).join('');
+  }
+}
+$('loginForm').onsubmit=async e=>{
+  e.preventDefault();KEY=$('keyInp').value.trim();if(!KEY)return;
+  sessionStorage.setItem('pc_admin_key',KEY);
+  try{await loadAll();}catch(_){}
+};
+$('logoutBtn').onclick=()=>{sessionStorage.removeItem('pc_admin_key');KEY='';showLogin('');};
+$('refreshBtn').onclick=()=>loadAll();
+$('nav').onclick=e=>{
+  const b=e.target.closest('button[data-t]');if(!b)return;curTab=b.dataset.t;
+  document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x===b));
+  ['overview','messages','devices','bot'].forEach(t=>$('tab-'+t).hidden=t!==curTab);
+};
+$('annForm').onsubmit=async e=>{
+  e.preventDefault();const text=$('annInp').value.trim();if(!text)return;
+  const r=await req('/admin/announce','POST',{text});
+  $('annMsg').className='msg '+(r.ok?'ok':'err');
+  $('annMsg').textContent=r.ok?'اعلان با موفقیت در چت ارسال شد ✓':('خطا: '+(r.body.error||r.status));
+  if(r.ok){$('annInp').value='';loadAll();}
+};
+$('clearMsgsBtn').onclick=async()=>{
+  if(!confirm('آیا تمام پیام‌های فعال چت پاک شوند؟'))return;
+  await req('/admin/clear-messages','POST',{});
+  $('msgNotice').textContent='همه پیام‌ها پاک شدند.';loadAll();
+};
+document.addEventListener('click',async e=>{
+  const del=e.target.closest('[data-delmsg]');if(del){await req('/admin/delete','POST',{id:Number(del.dataset.delmsg)});loadAll();return;}
+  const ban=e.target.closest('[data-bandev]');if(ban){await req('/admin/ban','POST',{deviceId:ban.dataset.bandev});$('devNotice').textContent='کاربر مسدود شد.';loadAll();return;}
+  const unb=e.target.closest('[data-unban]');if(unb){await req('/admin/unban','POST',{deviceId:unb.dataset.unban});$('devNotice').textContent='مسدودیت برداشته شد.';loadAll();return;}
+  const rn=e.target.closest('[data-resetnick]');if(rn){await req('/admin/reset-nick','POST',{deviceId:rn.dataset.resetnick});$('devNotice').textContent='نام مستعار کاربر پاک شد تا نام جدید بسازد.';loadAll();}
+});
+$('tgForm').onsubmit=async e=>{
+  e.preventDefault();$('tgOut').textContent='در حال ارسال به تلگرام...';
+  const r=await req('/admin/tg-setup','POST',{webUrl:$('webUrlInp').value.trim()});
+  $('tgOut').textContent=JSON.stringify(r.body,null,2);
+};
+$('probeBtn').onclick=async()=>{
+  $('probeOut').textContent='در حال بررسی...';
+  const r=await req('/admin/probe','POST',{url:$('probeUrlInp').value.trim()});
+  $('probeOut').textContent=JSON.stringify(r.body,null,2);
+};
+$('syncCheckBtn').onclick=async()=>{
+  const u=$('syncCheckInp').value.trim().replace(/\\/+$/,'');if(!u)return;
+  $('syncCheckMsg').textContent='در حال تست...';
+  try{const r=await fetch(u+'/health');const j=await r.json();$('syncCheckMsg').className='msg '+(j.ok?'ok':'err');$('syncCheckMsg').textContent=j.ok?'سرور همگام‌سازی سالم و فعال است ✓':'پاسخ نامعتبر';}
+  catch(_){$('syncCheckMsg').className='msg err';$('syncCheckMsg').textContent='اتصال برقرار نشد.';}
+};
+if(KEY)loadAll().catch(()=>{});
+</script>
+</body>
+</html>`;

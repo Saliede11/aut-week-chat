@@ -1,1 +1,8 @@
-{ "name": "aut-week-chat", "private": true, "type": "module", "scripts": { "test": "node --experimental-sqlite test/test_core.mjs && node --experimental-sqlite test/test_tg.mjs && node test/test_bot.mjs" } }
+{
+  "name": "aut-week-chat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-sqlite test/test_core.mjs && node --experimental-sqlite test/test_tg.mjs && node test/test_bot.mjs && node test/test_probe.mjs && node test/test_login.mjs"
+  }
+}

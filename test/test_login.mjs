@@ -3,7 +3,6 @@ import http from 'node:http';
 import assert from 'node:assert/strict';
 
 let mode = 'normal';
-const sessions = new Set();
 const srv = http.createServer(async (q, r) => {
   const [, host, ...rest] = q.url.split('/'); const path = '/' + rest.join('/');
   let body = ''; for await (const c of q) body += c;

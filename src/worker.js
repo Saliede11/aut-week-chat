@@ -2,9 +2,12 @@ import { DurableObject } from 'cloudflare:workers';
 import { api } from './api.js';
 import * as C from './core.js';
 import { reply, hookOk, setup, tgApi, DEFAULT_WEB_URL } from './bot.js';
+import { probe } from './probe.js';
+import { loginTest } from './logintest.js';
+import { ADMIN_HTML } from './admin-ui.js';
 
 const CORS = {
-  'access-control-allow-origin': '*', // access is by secret token in a header, never by cookies
+  'access-control-allow-origin': '*',
   'access-control-allow-headers': 'authorization, content-type, x-tg-init, x-aw-platform, x-aw-os, x-aw-app',
   'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'access-control-max-age': '86400',
@@ -16,28 +19,41 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(request.url);
     if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, service: 'aut-week-chat' });
+    if (url.pathname === '/admin' && request.method === 'GET') {
+      return new Response(ADMIN_HTML, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+    }
     const adminOk = async () => {
       const key = (request.headers.get('authorization') || '').replace(/^Bearer /i, '');
       return !!env.ADMIN_KEY && !!key && (await C.sha256(key)) === (await C.sha256(env.ADMIN_KEY));
     };
     if (url.pathname === '/tg/hook' && request.method === 'POST') {
-      // Telegram -> our bot. Only updates that carry the secret we set are accepted. Nothing is stored or logged.
       if (!(await hookOk(request.headers.get('x-telegram-bot-api-secret-token'), env.BOT_TOKEN))) return json({ error: 'unauthorized' }, 401);
       let update = null; try { update = await request.json(); } catch (e) { update = null; }
       const r = reply(update, env.WEB_URL || DEFAULT_WEB_URL);
       if (r) await tgApi(env.BOT_TOKEN, 'sendMessage', r);
-      return json({ ok: true }); // always 200, so Telegram never retries
+      return json({ ok: true });
     }
     if (url.pathname === '/admin/tg-setup' && request.method === 'POST') {
       if (!(await adminOk())) return json({ error: 'unauthorized' }, 401);
       if (!env.BOT_TOKEN) return json({ error: 'tg_not_configured' }, 400);
-      return json(await setup({ token: env.BOT_TOKEN, webUrl: env.WEB_URL || DEFAULT_WEB_URL, hookUrl: url.origin + '/tg/hook' }));
+      let body = {}; try { body = await request.json(); } catch (_) {}
+      const webUrl = (body && body.webUrl) || env.WEB_URL || DEFAULT_WEB_URL;
+      return json(await setup({ token: env.BOT_TOKEN, webUrl, hookUrl: url.origin + '/tg/hook' }));
+    }
+    if (url.pathname === '/admin/probe' && request.method === 'POST') {
+      if (!(await adminOk())) return json({ error: 'unauthorized' }, 401);
+      let body = {}; try { body = await request.json(); } catch (_) {}
+      return json(await probe(body && body.url ? body.url : 'https://food.aut.ac.ir/'));
+    }
+    if (url.pathname === '/admin/login-test' && request.method === 'POST') {
+      if (!(await adminOk())) return json({ error: 'unauthorized' }, 401);
+      let body = {}; try { body = await request.json(); } catch (_) {}
+      return json(await loginTest(body || {}));
     }
     const stub = env.ROOM.get(env.ROOM.idFromName('main'));
     const h = new Headers(request.headers);
     h.delete('x-iph');
     if (url.pathname === '/v1/register' || (url.pathname.startsWith('/relay/') && request.method === 'PUT')) {
-      // only a one-day hash of the address is kept (to slow down mass sign-ups); the address itself is never stored
       const ip = request.headers.get('cf-connecting-ip') || '';
       h.set('x-iph', (await C.sha256(ip + '|' + C.dayKey(Date.now()) + '|' + (env.ADMIN_KEY || ''))).slice(0, 24));
     }
@@ -83,11 +99,11 @@ export class Room extends DurableObject {
     if (request.method === 'POST' || request.method === 'PUT') { try { body = await request.json(); } catch (e) { body = {}; } }
     const r = await api(this.db, Date.now(), { method: request.method, path: url.pathname, search: url.searchParams, headers: request.headers, json: body }, this.env, request.headers.get('x-iph'));
     if (r.broadcast) this.bcast({ t: 'msg', m: r.broadcast });
+    if (r.broadcastLike) this.bcast({ t: 'like', ...r.broadcastLike });
     if (r.broadcast || r.relayPut) await this.ensureAlarm();
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   }
 
-  // WebSocket (hibernating: the object sleeps, and costs nothing, while nobody talks)
   async webSocketMessage(ws, raw) {
     const reply = (o) => { try { ws.send(JSON.stringify(o)); } catch (e) { /* closed */ } };
     let m;
@@ -100,7 +116,7 @@ export class Room extends DurableObject {
           ? await C.tgAuth(this.db, now, m.init, this.env, { platform: m.platform, os: m.os, app: m.app })
           : await C.auth(this.db, now, m.token);
         ws.serializeAttachment(typeof m.init === 'string' && m.init ? { init: m.init } : { tok: m.token });
-        reply({ t: 'ready', me: C.me(d, now), messages: C.listMessages(this.db, now, m.since) });
+        reply({ t: 'ready', me: C.me(d, now), messages: C.listMessages(this.db, now, m.since, d.id) });
         return;
       }
       const att = ws.deserializeAttachment();
@@ -111,6 +127,10 @@ export class Room extends DurableObject {
         this.bcast({ t: 'msg', m: msg });
         reply({ t: 'me', me: C.me(d, now) });
         await this.ensureAlarm();
+      } else if (m.t === 'like') {
+        const res = C.toggleLike(this.db, d, m.id);
+        this.bcast({ t: 'like', id: res.id, likes: res.likes });
+        reply({ t: 'liked', ...res });
       } else if (m.t === 'nick') {
         C.setNick(this.db, d, m.nick);
         reply({ t: 'me', me: C.me(d, now) });

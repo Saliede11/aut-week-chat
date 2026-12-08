@@ -13,21 +13,21 @@ assert.ok(reply(priv('/privacy')).text.startsWith('حریم'));
 assert.ok(reply(priv('hello')).text.includes('/help'));
 // ignored updates
 assert.equal(reply({ message: { chat: { id: 1, type: 'group' }, text: '/start' } }), null);
-assert.equal(reply({ message: { chat: { id: 1, type: 'private' } } }), null);      // no text (sticker, photo)
+assert.equal(reply({ message: { chat: { id: 1, type: 'private' } } }), null);
 assert.equal(reply({ edited_message: {} }), null);
 assert.equal(reply(null), null);
-assert.equal(reply(priv('')) .text.includes('/help'), true);
+assert.equal(reply(priv('')).text.includes('/help'), true);
 // secret check
 const T = '123:abc';
 const sec = await hookSecret(T);
-assert.match(sec, /^[0-9a-f]{48}$/);   // Telegram accepts A-Z a-z 0-9 _ -, 1..256
+assert.match(sec, /^[0-9a-f]{48}$/);
 assert.equal(await hookOk(sec, T), true);
 assert.equal(await hookOk('x' + sec.slice(1), T), false);
 assert.equal(await hookOk('', T), false);
 assert.equal(await hookOk(sec, ''), false);
 assert.notEqual(await hookSecret('other:token'), sec);
 assert.ok(!sec.includes('abc'), 'secret does not contain the token');
-// setup: all five calls, with the right payloads, token only in the URL path
+// setup: all five calls
 const calls = [];
 const f = async (url, o) => { calls.push({ url, body: JSON.parse(o.body) }); return { status: 200, json: async () => ({ ok: true }) }; };
 const out = await setup({ token: T, hookUrl: 'https://w.test/tg/hook' }, f);

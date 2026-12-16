@@ -43,6 +43,7 @@ export function migrate(db) {
   try { db.run('ALTER TABLE messages ADD COLUMN likes INTEGER DEFAULT 0'); } catch (e) { /* already there */ }
   try { db.run('ALTER TABLE messages ADD COLUMN is_admin INTEGER DEFAULT 0'); } catch (e) { /* already there */ }
   db.run('CREATE UNIQUE INDEX IF NOT EXISTS devices_tg ON devices(tg)');
+  db.run('CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY, v TEXT NOT NULL, ts INTEGER NOT NULL)');
 }
 
 // ---- helpers
@@ -350,4 +351,29 @@ export function removeMessage(db, id) {
   db.run('DELETE FROM likes WHERE msg = ?', mid);
   db.run('DELETE FROM reports WHERE msg = ?', mid);
   db.run('DELETE FROM messages WHERE id = ?', mid);
+}
+
+// ---- Global runtime configuration (e.g. direct sync server URL set from Admin Panel)
+export function cleanSyncUrl(raw) {
+  const u = String(raw == null ? '' : raw).trim().replace(/\/+$/, '');
+  if (!u) return '';
+  if (u.length > 300 || /[\s\u0000-\u001f]/.test(u)) throw new ChatError('bad_url');
+  let p;
+  try { p = new URL(u); } catch (e) { throw new ChatError('bad_url'); }
+  const local = p.hostname === 'localhost' || p.hostname === '127.0.0.1';
+  if (p.protocol !== 'https:' && !(p.protocol === 'http:' && local)) throw new ChatError('bad_url');
+  return u;
+}
+export function getConfig(db, k) {
+  const row = db.all('SELECT v FROM config WHERE k = ?', String(k))[0];
+  return row ? String(row.v || '') : '';
+}
+export function setSyncUrl(db, now, raw) {
+  const u = cleanSyncUrl(raw);
+  if (!u) db.run('DELETE FROM config WHERE k = ?', 'sync_url');
+  else db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'sync_url', u, now);
+  return u;
+}
+export function getSyncUrl(db, env) {
+  return getConfig(db, 'sync_url') || String((env && env.SYNC_API_URL) || '').trim().replace(/\/+$/, '');
 }

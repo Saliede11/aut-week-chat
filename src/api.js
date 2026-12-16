@@ -16,6 +16,7 @@ export async function api(db, now, req, env, ipHash) {
       const res = await C.redeemLinkCode(db, now, (req.json || {}).code);
       return ok(res);
     }
+    if (method === 'GET' && path === '/v1/config') return ok({ syncUrl: C.getSyncUrl(db, env) });
     if (path.startsWith('/relay/')) return await relay(db, now, req, ipHash);
     if (!path.startsWith('/v1/')) return { status: 404, body: { error: 'not_found' } };
     const d = await who(db, now, req, env);
@@ -63,7 +64,10 @@ async function admin(db, now, req, env) {
   if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return { status: 401, body: { error: 'unauthorized' } };
   const b = req.json || {};
   if (req.method === 'GET' && req.path === '/admin/stats') {
-    return ok({ ...C.stats(db, now), hasBotToken: !!env.BOT_TOKEN, webUrl: env.WEB_URL || 'https://saliede11.github.io/aut-week-web/' });
+    return ok({ ...C.stats(db, now), hasBotToken: !!env.BOT_TOKEN, webUrl: env.WEB_URL || 'https://saliede11.github.io/aut-week-web/', syncUrl: C.getSyncUrl(db, env) });
+  }
+  if (req.method === 'POST' && req.path === '/admin/sync-url') {
+    return ok({ syncUrl: C.setSyncUrl(db, now, b.syncUrl) });
   }
   if (req.method === 'GET' && req.path === '/admin/devices') return ok({ devices: C.deviceList(db) });
   if (req.method === 'GET' && req.path === '/admin/messages') {

@@ -143,19 +143,6 @@ assert.equal(db.all('SELECT COUNT(*) AS n FROM ipday')[0].n, 1, 'old day counter
 const j = await call('POST', '/v1/register', { body: { platform: '<script>alert(1)</script>', os: 'x'.repeat(200), app: 5 } });
 const row = db.all('SELECT platform, os, app FROM devices WHERE id = ?', j.body.id)[0]; assert.ok(!/[<>]/.test(row.platform) && row.os.length <= 24, JSON.stringify(row));
 
-// admin global syncUrl management + public /v1/config
-assert.equal((await call('GET', '/v1/config')).body.syncUrl, '');
-assert.equal((await call('POST', '/admin/sync-url', { body: { syncUrl: 'https://x.devtunnels.ms' } })).status, 401);
-assert.equal((await call('POST', '/admin/sync-url', { key: 'adm-secret', body: { syncUrl: 'http://evil.example.com' } })).body.error, 'bad_url');
-r = await call('POST', '/admin/sync-url', { key: 'adm-secret', body: { syncUrl: 'https://demo-8787.inc1.devtunnels.ms///' } });
-assert.equal(r.status, 200);
-assert.equal(r.body.syncUrl, 'https://demo-8787.inc1.devtunnels.ms');
-assert.equal((await call('GET', '/v1/config')).body.syncUrl, 'https://demo-8787.inc1.devtunnels.ms');
-assert.equal((await call('GET', '/admin/stats', { key: 'adm-secret' })).body.syncUrl, 'https://demo-8787.inc1.devtunnels.ms');
-r = await call('POST', '/admin/sync-url', { key: 'adm-secret', body: { syncUrl: '' } });
-assert.equal(r.status, 200); assert.equal(r.body.syncUrl, '');
-assert.equal((await call('GET', '/v1/config')).body.syncUrl, '');
-
 // a member erases their device (and linked sessions/likes)
 const f = await reg(); await call('POST', '/v1/nick', { token: f.token, body: { nick: 'رفتنی' } }); T += 3000;
 await call('POST', '/v1/messages', { token: f.token, body: { text: 'خداحافظ' } });

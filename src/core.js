@@ -427,15 +427,43 @@ export function extractAvailableSelves(rawMenu) {
   }
   return Array.from(seen);
 }
+export function sanitizeRawMenu(rawMenu) {
+  if (!Array.isArray(rawMenu)) return [];
+  const DAY_NAMES = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
+  const cleanMeal = (rows) => (Array.isArray(rows) ? rows : []).slice(0, 40).map((r) => {
+    const self = cleanText(r && r.self).slice(0, 60);
+    if (!self) return null;
+    const foods = (Array.isArray(r && r.foods) ? r.foods : [])
+      .map((f) => cleanText(f).slice(0, 120))
+      .filter(Boolean)
+      .slice(0, 20);
+    const out = { self, foods };
+    if (r && r.disabled) out.disabled = true;
+    return out;
+  }).filter(Boolean);
+
+  return rawMenu.slice(0, 14).map((d, i) => {
+    const dayIdx = Number.isInteger(d && d.dayIdx) && d.dayIdx >= 0 && d.dayIdx < 7 ? d.dayIdx : (i % 7);
+    const out = {
+      date: cleanText(d && d.date).slice(0, 24),
+      dayIdx,
+      dayName: cleanText(d && d.dayName).slice(0, 24) || DAY_NAMES[dayIdx] || '',
+      lunch: cleanMeal(d && d.lunch),
+      dinner: cleanMeal(d && d.dinner)
+    };
+    if (d && d.disabled) out.disabled = true;
+    return out;
+  });
+}
 export function filterRawMenu(rawMenu, selectedSelves) {
   if (!Array.isArray(rawMenu)) return [];
   const allow = Array.isArray(selectedSelves) && selectedSelves.length
     ? new Set(selectedSelves.map((s) => cleanText(s)).filter(Boolean))
     : null;
-  if (!allow) return rawMenu;
-  return rawMenu.map((day) => {
-    const lunch = (Array.isArray(day && day.lunch) ? day.lunch : []).filter((r) => r && allow.has(cleanText(r.self)));
-    const dinner = (Array.isArray(day && day.dinner) ? day.dinner : []).filter((r) => r && allow.has(cleanText(r.self)));
+  return rawMenu.filter((day) => !(day && day.disabled)).map((day) => {
+    const keepRow = (r) => r && !r.disabled && Array.isArray(r.foods) && r.foods.length > 0 && (!allow || allow.has(cleanText(r.self)));
+    const lunch = (Array.isArray(day && day.lunch) ? day.lunch : []).filter(keepRow);
+    const dinner = (Array.isArray(day && day.dinner) ? day.dinner : []).filter(keepRow);
     return { ...day, lunch, dinner };
   }).filter((d) => d.lunch.length || d.dinner.length);
 }
@@ -443,9 +471,10 @@ export function countRawMenuFoods(rawMenu) {
   if (!Array.isArray(rawMenu)) return 0;
   let total = 0;
   for (const d of rawMenu) {
+    if (d && d.disabled) continue;
     for (const meal of ['lunch', 'dinner']) {
       for (const row of (Array.isArray(d && d[meal]) ? d[meal] : [])) {
-        if (Array.isArray(row && row.foods)) total += row.foods.length;
+        if (row && !row.disabled && Array.isArray(row.foods)) total += row.foods.length;
       }
     }
   }
@@ -468,7 +497,9 @@ export function setSelectedSelves(db, now, list) {
   return cleaned;
 }
 export function saveMenuDigest(db, now, payload) {
-  const rawMenu = Array.isArray(payload && payload.rawMenu) ? payload.rawMenu.slice(0, 14) : [];
+  const prev = getMenuDigest(db);
+  const hasNewRaw = Array.isArray(payload && payload.rawMenu) && payload.rawMenu.length > 0;
+  const rawMenu = hasNewRaw ? sanitizeRawMenu(payload.rawMenu) : (prev && Array.isArray(prev.rawMenu) ? prev.rawMenu : []);
   const messages = Array.isArray(payload && payload.messages)
     ? payload.messages.map((m) => String(m || '').slice(0, 4096)).filter(Boolean).slice(0, 10)
     : [];
@@ -481,10 +512,57 @@ export function saveMenuDigest(db, now, payload) {
     weekStart: String((payload && payload.weekStart) || '').slice(0, 32),
     weekEnd: String((payload && payload.weekEnd) || '').slice(0, 32),
     title: cleanText((payload && payload.title) || 'منوی هفتگی سلف‌ها').slice(0, 140),
+    customNote: payload && payload.customNote != null
+      ? String(payload.customNote).replace(/\r/g, '').trim().slice(0, 400)
+      : '',
     messages,
     rawMenu,
+    originalRawMenu: hasNewRaw ? rawMenu : (prev && Array.isArray(prev.originalRawMenu) ? prev.originalRawMenu : rawMenu),
     availableSelves,
-    sentAt: payload && payload.broadcast === false ? ((getMenuDigest(db) || {}).sentAt || 0) : now,
+    sentAt: payload && payload.broadcast === false ? ((prev && prev.sentAt) || 0) : now,
+    updatedAt: now
+  };
+  db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'weekly_menu', JSON.stringify(record), now);
+  return record;
+}
+export function updateEditedMenu(db, now, payload) {
+  const prev = getMenuDigest(db);
+  if (!prev) throw new ChatError('no_menu', 404);
+  const rawMenu = Array.isArray(payload && payload.rawMenu) ? sanitizeRawMenu(payload.rawMenu) : (prev.rawMenu || []);
+  const title = payload && payload.title != null
+    ? (cleanText(payload.title).slice(0, 140) || prev.title || 'منوی هفتگی سلف‌ها')
+    : (prev.title || 'منوی هفتگی سلف‌ها');
+  const customNote = payload && payload.customNote != null
+    ? String(payload.customNote).replace(/\r/g, '').trim().slice(0, 400)
+    : (prev.customNote || '');
+  const availableSelves = Array.from(new Set([...(Array.isArray(prev.availableSelves) ? prev.availableSelves : []), ...extractAvailableSelves(rawMenu)])).slice(0, 40);
+  const backup = Array.isArray(prev.originalRawMenu) && prev.originalRawMenu.length
+    ? prev.originalRawMenu
+    : (Array.isArray(prev.rawMenu) && prev.rawMenu.length ? prev.rawMenu : rawMenu);
+  const record = {
+    ...prev,
+    title,
+    customNote,
+    rawMenu,
+    originalRawMenu: backup,
+    availableSelves,
+    updatedAt: now
+  };
+  db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'weekly_menu', JSON.stringify(record), now);
+  if (Array.isArray(payload && payload.selectedSelves)) {
+    setSelectedSelves(db, now, payload.selectedSelves);
+  }
+  return record;
+}
+export function resetEditedMenu(db, now) {
+  const prev = getMenuDigest(db);
+  if (!prev) throw new ChatError('no_menu', 404);
+  const restored = Array.isArray(prev.originalRawMenu) && prev.originalRawMenu.length ? prev.originalRawMenu : (prev.rawMenu || []);
+  const record = {
+    ...prev,
+    rawMenu: restored,
+    customNote: '',
+    availableSelves: extractAvailableSelves(restored),
     updatedAt: now
   };
   db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'weekly_menu', JSON.stringify(record), now);

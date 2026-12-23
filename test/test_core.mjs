@@ -201,6 +201,25 @@ assert.equal(r.menuBroadcast.messages[0], 'forced');
 r = await call('POST', '/admin/menu-broadcast', { key: 'adm-secret', body: {} });
 assert.equal(r.status, 200);
 assert.deepEqual(r.menuBroadcast.subs, ['123456789']);
+// admin Menu Studio save (per-day/per-row/customNote/title edits) & reset to original raw scan
+const editedMenu = [
+  { date: '1405/10/05', dayIdx: 0, dayName: 'شنبه', lunch: [{ self: 'پلی‌فود', foods: ['جوجه ویژه'] }, { self: 'سلف خواهران', foods: ['قورمه'] }], dinner: [{ self: 'سلف برادران', foods: ['ماکارونی'], disabled: true }] },
+  { date: '1405/10/06', dayIdx: 1, dayName: 'یکشنبه', disabled: true, lunch: [{ self: 'پلی‌فود', foods: ['کوبیده'] }], dinner: [] }
+];
+r = await call('POST', '/admin/menu-save', { key: 'adm-secret', body: { title: 'منوی ویرایش‌شده', customNote: 'مهلت تا چهارشنبه', selectedSelves: ['پلی‌فود'], rawMenu: editedMenu } });
+assert.equal(r.status, 200);
+assert.equal(r.body.title, 'منوی ویرایش‌شده');
+assert.equal(r.body.customNote, 'مهلت تا چهارشنبه');
+assert.equal(r.body.filteredFoodCount, 1);
+const msAfterSave = (await call('GET', '/admin/menu-status', { key: 'adm-secret' })).body;
+assert.equal(msAfterSave.hasOriginal, true);
+assert.equal(msAfterSave.rawMenu.length, 2);
+assert.equal(msAfterSave.customNote, 'مهلت تا چهارشنبه');
+r = await call('POST', '/admin/menu-reset', { key: 'adm-secret', body: {} });
+assert.equal(r.status, 200);
+assert.equal(r.body.customNote, '');
+assert.equal(r.body.rawMenu.length, 1);
+assert.equal(r.body.rawMenu[0].lunch[0].foods[0], 'جوجه');
 // admin bot DM broadcast targets all users or only menu subscribers
 assert.equal((await call('POST', '/admin/bot-broadcast', { body: { text: 'x' } })).status, 401);
 assert.equal((await call('POST', '/admin/bot-broadcast', { key: 'adm-secret', body: { text: '  ' } })).body.error, 'empty');

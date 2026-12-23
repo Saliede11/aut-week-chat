@@ -72,22 +72,26 @@ async function admin(db, now, req, env) {
   }
   if (req.method === 'GET' && req.path === '/admin/menu-status') {
     const cur = C.getMenuDigest(db);
+    const rawMenu = cur && Array.isArray(cur.rawMenu) ? cur.rawMenu : [];
     const availableSelves = cur
-      ? Array.from(new Set([...(Array.isArray(cur.availableSelves) ? cur.availableSelves : []), ...C.extractAvailableSelves(cur.rawMenu)]))
+      ? Array.from(new Set([...(Array.isArray(cur.availableSelves) ? cur.availableSelves : []), ...C.extractAvailableSelves(rawMenu)]))
       : [];
     const selectedSelves = C.getSelectedSelves(db);
-    const filtered = cur ? C.filterRawMenu(cur.rawMenu, selectedSelves) : [];
+    const filtered = cur ? C.filterRawMenu(rawMenu, selectedSelves) : [];
     return ok({
       subscribers: C.countBotSubs(db),
       botUsers: C.countAllBotUsers(db),
       lastWeek: cur ? cur.weekStart : '',
       lastTitle: cur ? cur.title : '',
+      customNote: cur ? (cur.customNote || '') : '',
       lastSentAt: cur ? cur.sentAt : 0,
       messageCount: cur ? (cur.messages || []).length : 0,
       availableSelves,
       selectedSelves,
       filteredFoodCount: C.countRawMenuFoods(filtered),
-      totalFoodCount: cur ? C.countRawMenuFoods(cur.rawMenu) : 0
+      totalFoodCount: cur ? C.countRawMenuFoods(rawMenu) : 0,
+      hasOriginal: !!(cur && Array.isArray(cur.originalRawMenu) && cur.originalRawMenu.length),
+      rawMenu
     });
   }
   if (req.method === 'POST' && req.path === '/admin/menu-selves') {
@@ -95,6 +99,35 @@ async function admin(db, now, req, env) {
     const cur = C.getMenuDigest(db);
     const filtered = cur ? C.filterRawMenu(cur.rawMenu, saved) : [];
     return ok({ ok: true, selectedSelves: saved, filteredFoodCount: C.countRawMenuFoods(filtered) });
+  }
+  if (req.method === 'POST' && req.path === '/admin/menu-save') {
+    const updated = C.updateEditedMenu(db, now, b);
+    const selectedSelves = C.getSelectedSelves(db);
+    const filtered = C.filterRawMenu(updated.rawMenu, selectedSelves);
+    return ok({
+      ok: true,
+      title: updated.title,
+      customNote: updated.customNote || '',
+      selectedSelves,
+      availableSelves: updated.availableSelves,
+      filteredFoodCount: C.countRawMenuFoods(filtered),
+      totalFoodCount: C.countRawMenuFoods(updated.rawMenu),
+      rawMenu: updated.rawMenu
+    });
+  }
+  if (req.method === 'POST' && req.path === '/admin/menu-reset') {
+    const restored = C.resetEditedMenu(db, now);
+    const selectedSelves = C.getSelectedSelves(db);
+    const filtered = C.filterRawMenu(restored.rawMenu, selectedSelves);
+    return ok({
+      ok: true,
+      title: restored.title,
+      customNote: restored.customNote || '',
+      availableSelves: restored.availableSelves,
+      filteredFoodCount: C.countRawMenuFoods(filtered),
+      totalFoodCount: C.countRawMenuFoods(restored.rawMenu),
+      rawMenu: restored.rawMenu
+    });
   }
   if (req.method === 'POST' && req.path === '/admin/menu-digest') {
     const prev = C.getMenuDigest(db);

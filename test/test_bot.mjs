@@ -66,8 +66,8 @@ const menuSample = [
   { date: '1405/10/06', dayIdx: 1, dayName: 'یکشنبه', lunch: [{ self: 'پلی‌فود', foods: ['کوبیده'] }], dinner: [] },
   { date: '1405/10/07', dayIdx: 2, dayName: 'دوشنبه', lunch: [{ self: 'کلین‌فود', foods: ['ساندویچ'] }], dinner: [] }
 ];
-const dv = buildInteractiveMenuView({ digest: { title: 'منوی هفته ۵ تا ۷ دی' }, filteredMenu: menuSample, dayIdx: 0, meal: 'l', view: 'day', webUrl: DEFAULT_WEB_URL, subscribed: true });
-assert.ok(dv.text.includes('<blockquote>') && dv.text.includes('جوجه &lt;ویژه&gt;') && !dv.text.includes('ماکارونی'));
+const dv = buildInteractiveMenuView({ digest: { title: 'منوی هفته ۵ تا ۷ دی', customNote: 'مهلت <رزرو>' }, filteredMenu: menuSample, dayIdx: 0, meal: 'l', view: 'day', webUrl: DEFAULT_WEB_URL, subscribed: true });
+assert.ok(dv.text.includes('<blockquote>') && dv.text.includes('جوجه &lt;ویژه&gt;') && dv.text.includes('مهلت &lt;رزرو&gt;') && !dv.text.includes('ماکارونی'));
 assert.ok(dv.reply_markup.inline_keyboard.flat().every((btn) => !btn.callback_data || Buffer.byteLength(btn.callback_data, 'utf8') <= 64));
 const wv = buildInteractiveMenuView({ digest: { title: 'منوی هفته ۵ تا ۷ دی' }, filteredMenu: menuSample, view: 'week', webUrl: DEFAULT_WEB_URL, subscribed: false });
 assert.ok(wv.text.includes('<blockquote expandable>') && wv.text.includes('کوبیده') && wv.text.includes('ساندویچ'));

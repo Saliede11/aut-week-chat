@@ -81,8 +81,10 @@ export function buildInteractiveMenuView({ digest, filteredMenu, dayIdx = 0, mea
   const safeView = view === 'week' ? 'week' : 'day';
   const safeIdx = Math.max(0, Math.min(days.length - 1, Number(dayIdx) || 0));
   const title = (digest && digest.title) ? digest.title : 'منوی هفتگی سلف‌ها';
+  const note = (digest && digest.customNote) ? String(digest.customNote).trim() : '';
 
   const lines = [`🍽 <b>${escapeHtml(title)}</b>`];
+  if (note) lines.push(`📌 <i>${escapeHtml(note)}</i>`);
   if (safeView === 'week') {
     lines.push('📋 <b>نمای خلاصهٔ کل هفته</b> (روی هر روز بزنید تا باز شود):');
     let usedLen = lines.join('\n').length;

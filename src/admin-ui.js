@@ -21,8 +21,8 @@ h1{margin:0;font-size:20px;font-weight:800;display:flex;align-items:center;gap:8
 .stat small{display:block;font-size:11.5px;color:var(--mut)}
 .stat strong{display:block;font-size:24px;font-weight:800;color:var(--acc);font-variant-numeric:tabular-nums}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-input,textarea,button{font-family:inherit;font-size:13.5px}
-input,textarea{background:var(--s2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:9px 12px;width:100%;min-width:0}
+input,textarea,select,button{font-family:inherit;font-size:13.5px}
+input,textarea,select{background:var(--s2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:9px 12px;width:100%;min-width:0}
 .btn{border:0;border-radius:999px;background:var(--acc);color:#120e24;font-weight:700;padding:8px 16px;min-height:38px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .btn.sec{background:var(--s2);color:var(--ink);border:1px solid var(--line)}
 .btn.bad{background:#3d1620;color:var(--bad);border:1px solid #6b2234}
@@ -39,8 +39,13 @@ input,textarea{background:var(--s2);color:var(--ink);border:1px solid var(--line
 .pill.bad{background:#3d1620;color:var(--bad)}
 .pill.ok{background:#0b2d20;color:var(--ok)}
 .pill.warn{background:#38290b;color:var(--warn)}
+.self-box{background:var(--s2);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--s1);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:12.5px;cursor:pointer;user-select:none;transition:border-color .15s,background .15s}
+.chip:has(input:checked){background:#27214a;border-color:#7c5cfa;color:var(--ink)}
+.chip input{width:auto;margin:0;accent-color:#a78bfa}
 .msg{font-size:12.5px;min-height:1.2em;color:var(--mut)}
-.msg.err{color:var(--bad)}.msg.ok{color:var(--ok)}
+.msg.err{color:var(--bad)}.msg.ok{color:var(--ok)}.msg.warn{color:var(--warn)}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:start}
 th{color:var(--mut);font-weight:600}
@@ -134,9 +139,21 @@ th{color:var(--mut);font-weight:600}
         <pre id="tgOut" dir="ltr" style="margin:0;font-size:11.5px;color:var(--mut);overflow-x:auto"></pre>
       </div>
       <div class="card">
-        <h2>منوی هفتگی خودکار سلف‌ها (سه‌شنبه‌ها)</h2>
-        <p class="msg">سرور لپ‌تاپ از ساعت ۰۰:۰۰ سه‌شنبه (به‌وقت تهران) منوی هفتهٔ آینده را بررسی می‌کند و به‌محض بارگذاری، جدول مقایسهٔ ناهار و شام را برای همهٔ مشترکین در پی‌وی ربات می‌فرستد.</p>
+        <h2>منوی هفتگی خودکار سلف‌ها (کارت شیشه‌ای تعاملی)</h2>
+        <p class="msg">منوی هفتهٔ آینده در قالب <b>یک کارت شیشه‌ای تعاملی</b> با دکمهٔ جابه‌جایی روزها، فیلتر ناهار/شام و نمای تاشو «کل هفته» برای مشترکین ربات ارسال می‌شود.</p>
         <div class="grid4" id="menuStatsGrid"></div>
+        <div class="self-box">
+          <div class="row" style="justify-content:space-between">
+            <strong style="font-size:13.5px">انتخاب سلف‌های مجاز برای ارسال</strong>
+            <div class="row">
+              <button class="btn sec sm" id="selvesAllBtn" type="button">انتخاب همه</button>
+              <button class="btn sec sm" id="selvesNoneBtn" type="button">پاک کردن</button>
+              <button class="btn sm" id="selvesSaveBtn" type="button">ذخیرهٔ سلف‌ها</button>
+            </div>
+          </div>
+          <div class="chips" id="selvesList"><span class="msg">ابتدا یک‌بار «بررسی بدون ارسال (تست)» را بزنید تا فهرست سلف‌ها خوانده شود.</span></div>
+          <div class="msg" id="selvesMsg">اگر هیچ سلفی انتخاب نشود، همهٔ سلف‌های خوانده‌شده ارسال می‌شوند. با انتخاب سلف‌های دلخواه می‌توانید سلف‌های برادران و خواهران را جدا کنید.</div>
+        </div>
         <div class="row">
           <button class="btn" id="menuRunSendBtn" type="button">بررسی و ارسال الان</button>
           <button class="btn sec" id="menuRunTestBtn" type="button">بررسی بدون ارسال (تست)</button>
@@ -144,6 +161,25 @@ th{color:var(--mut);font-weight:600}
         </div>
         <div class="msg" id="menuMsg"></div>
         <pre id="menuPreview" hidden style="margin:0;padding:12px;background:var(--s2);border:1px solid var(--line);border-radius:12px;font-family:inherit;font-size:12.5px;white-space:pre-wrap;max-height:320px;overflow-y:auto"></pre>
+      </div>
+      <div class="card">
+        <h2>ارسال پیام مستقیم (پی‌وی ربات) برای کاربران</h2>
+        <p class="msg">اطلاعیه‌های مهم را مستقیم در گفت‌وگوی خصوصی ربات تلگرام برای کاربران ارسال کنید (بدون ذخیرهٔ تاریخچهٔ پیام روی سرور).</p>
+        <form id="botDmForm" class="list">
+          <div class="row">
+            <select id="botDmAudience" style="flex:1;min-width:220px">
+              <option value="all">همهٔ کاربران ربات (حتی اگر منوی هفتگی را خاموش کرده باشند)</option>
+              <option value="menu_subs">فقط مشترکین فعال منوی هفتگی</option>
+            </select>
+            <label class="chip" style="padding:7px 12px"><input id="botDmAppBtn" type="checkbox" checked> افزودن دکمهٔ باز کردن برنامه</label>
+          </div>
+          <textarea id="botDmText" rows="4" maxlength="3800" placeholder="متن اطلاعیه را بنویسید... (مثلاً: مهلت رزرو سلف‌های هفته آینده تا چهارشنبه ساعت ۱۸ تمدید شد.)"></textarea>
+          <div class="row" style="justify-content:space-between">
+            <span class="msg" id="botDmCount">۰ / ۳۸۰۰ نویسه</span>
+            <button class="btn" id="botDmSendBtn" type="submit">ارسال پیام به پی‌وی کاربران</button>
+          </div>
+          <div class="msg" id="botDmMsg"></div>
+        </form>
       </div>
       <div class="card">
         <h2>بررسی دسترسی شبکه به سامانه‌های دانشگاه</h2>
@@ -183,11 +219,12 @@ async function loadAll(){
   if(mn&&mn.ok){
     const m=mn.body;
     $('menuStatsGrid').innerHTML=[
+      ['کل کاربران ربات',m.botUsers||0],
       ['مشترکین فعال منو',m.subscribers||0],
       ['آخرین هفتهٔ ارسالی',m.lastWeek||'—'],
-      ['تعداد پیام‌ها',m.messageCount||0],
-      ['زمان آخرین ارسال',fmtDate(m.lastSentAt)]
+      ['غذاهای انتخابی / کل',(m.filteredFoodCount||0)+' / '+(m.totalFoodCount||0)]
     ].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong style="font-size:17px">'+esc(fa(x[1]))+'</strong></div>').join('');
+    renderSelvesChips(m.availableSelves||[],m.selectedSelves||[]);
   }
   if(st.ok){
     const s=st.body;
@@ -327,14 +364,60 @@ async function startMenuScan(dryRun){
     }catch(_){}
   },2500);
 }
+function renderSelvesChips(available,selected){
+  const box=$('selvesList');
+  if(!available||!available.length){
+    box.innerHTML='<span class="msg">ابتدا یک‌بار «بررسی بدون ارسال (تست)» را بزنید تا فهرست سلف‌ها خوانده شود.</span>';
+    return;
+  }
+  const set=new Set(selected||[]);
+  box.innerHTML=available.map(name=>'<label class="chip"><input type="checkbox" class="self-chk" value="'+esc(name)+'"'+(set.has(name)?' checked':'')+'><span>'+esc(name)+'</span></label>').join('');
+}
+$('selvesAllBtn').onclick=()=>{document.querySelectorAll('.self-chk').forEach(c=>c.checked=true);};
+$('selvesNoneBtn').onclick=()=>{document.querySelectorAll('.self-chk').forEach(c=>c.checked=false);};
+$('selvesSaveBtn').onclick=async()=>{
+  const chosen=[...document.querySelectorAll('.self-chk:checked')].map(c=>c.value);
+  $('selvesMsg').className='msg';$('selvesMsg').textContent='در حال ذخیره...';
+  const r=await req('/admin/menu-selves','POST',{selectedSelves:chosen});
+  $('selvesMsg').className='msg '+(r.ok?'ok':'err');
+  $('selvesMsg').textContent=r.ok?(chosen.length?('ذخیره شد ✓ فقط '+fa(chosen.length)+' سلف انتخاب‌شده ارسال می‌شوند ('+fa(r.body.filteredFoodCount||0)+' مورد غذا).'):'ذخیره شد ✓ همهٔ سلف‌ها در ارسال لحاظ می‌شوند.'):('خطا در ذخیره: '+(r.body.error||r.status));
+  if(r.ok)loadAll();
+};
+$('botDmText').addEventListener('input',()=>{
+  const n=[...$('botDmText').value].length;
+  $('botDmCount').textContent=fa(n)+' / ۳۸۰۰ نویسه';
+});
+$('botDmForm').onsubmit=async e=>{
+  e.preventDefault();
+  const text=$('botDmText').value.trim();
+  if(!text){$('botDmMsg').className='msg err';$('botDmMsg').textContent='متن پیام را وارد کنید.';return;}
+  const audience=$('botDmAudience').value;
+  const label=audience==='menu_subs'?'فقط مشترکین فعال منو':'همهٔ کاربران ربات';
+  if(!confirm('این پیام هم‌اکنون به پی‌وی تلگرام «'+label+'» ارسال شود؟'))return;
+  $('botDmSendBtn').disabled=true;
+  $('botDmMsg').className='msg';$('botDmMsg').textContent='در حال ارسال پیام‌ها در پی‌وی ربات...';
+  try{
+    const r=await req('/admin/bot-broadcast','POST',{text,audience,attachAppButton:$('botDmAppBtn').checked});
+    $('botDmMsg').className='msg '+(r.ok?'ok':'err');
+    if(r.ok){
+      $('botDmMsg').textContent='ارسال انجام شد ✓ موفق: '+fa(r.body.sent||0)+' | ناموفق: '+fa(r.body.failed||0)+(r.body.removedBlocked?' | مسدودشده پاک‌شده: '+fa(r.body.removedBlocked):'');
+      $('botDmText').value='';$('botDmCount').textContent='۰ / ۳۸۰۰ نویسه';
+      loadAll();
+    }else{
+      const eCode=r.body&&r.body.error;
+      $('botDmMsg').textContent='خطا: '+(eCode==='no_users'?'هنوز کاربری در ربات ثبت نشده است (یک‌بار /start بزنید).':(eCode||r.status));
+    }
+  }finally{$('botDmSendBtn').disabled=false;}
+};
 $('menuRunSendBtn').onclick=()=>startMenuScan(false);
 $('menuRunTestBtn').onclick=()=>startMenuScan(true);
 $('menuBroadcastBtn').onclick=async()=>{
-  if(!confirm('آخرین منوی ذخیره‌شده دوباره برای همهٔ مشترکین فعال ربات ارسال شود؟'))return;
+  if(!confirm('آخرین منوی ذخیره‌شده (با فیلتر سلف‌های انتخاب‌شده) به‌صورت کارت شیشه‌ای برای مشترکین ارسال شود؟'))return;
   $('menuMsg').className='msg';$('menuMsg').textContent='در حال ارسال...';
   const r=await req('/admin/menu-broadcast','POST',{});
   $('menuMsg').className='msg '+(r.ok?'ok':'err');
-  $('menuMsg').textContent=r.ok?('ارسال شد ✓ موفق: '+fa(r.body.sent||0)+' | ناموفق: '+fa(r.body.failed||0)):('خطا: '+(r.body.error==='no_menu'?'هنوز هیچ منویی ذخیره نشده است.':(r.body.error||r.status)));
+  const eCode=r.body&&r.body.error;
+  $('menuMsg').textContent=r.ok?('ارسال شد ✓ موفق: '+fa(r.body.sent||0)+' | ناموفق: '+fa(r.body.failed||0)+(r.body.mode==='interactive'?' (کارت شیشه‌ای)':'')):('خطا: '+(eCode==='no_menu'?'هنوز هیچ منویی ذخیره نشده است.':eCode==='empty_selected_selves'?'در سلف‌های انتخاب‌شده غذایی برای ارسال وجود ندارد.':(eCode||r.status)));
   if(r.ok)loadAll();
 };
 if(KEY)loadAll().catch(()=>{});

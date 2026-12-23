@@ -65,38 +65,85 @@ async function admin(db, now, req, env) {
   if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return { status: 401, body: { error: 'unauthorized' } };
   const b = req.json || {};
   if (req.method === 'GET' && req.path === '/admin/stats') {
-    return ok({ ...C.stats(db, now), hasBotToken: !!env.BOT_TOKEN, webUrl: env.WEB_URL || 'https://saliede11.github.io/aut-week-web/', syncUrl: C.getSyncUrl(db, env), menuSubs: C.countBotSubs(db) });
+    return ok({ ...C.stats(db, now), hasBotToken: !!env.BOT_TOKEN, webUrl: env.WEB_URL || 'https://saliede11.github.io/aut-week-web/', syncUrl: C.getSyncUrl(db, env), menuSubs: C.countBotSubs(db), botUsers: C.countAllBotUsers(db) });
   }
   if (req.method === 'POST' && req.path === '/admin/sync-url') {
     return ok({ syncUrl: C.setSyncUrl(db, now, b.syncUrl) });
   }
   if (req.method === 'GET' && req.path === '/admin/menu-status') {
     const cur = C.getMenuDigest(db);
+    const availableSelves = cur
+      ? Array.from(new Set([...(Array.isArray(cur.availableSelves) ? cur.availableSelves : []), ...C.extractAvailableSelves(cur.rawMenu)]))
+      : [];
+    const selectedSelves = C.getSelectedSelves(db);
+    const filtered = cur ? C.filterRawMenu(cur.rawMenu, selectedSelves) : [];
     return ok({
       subscribers: C.countBotSubs(db),
+      botUsers: C.countAllBotUsers(db),
       lastWeek: cur ? cur.weekStart : '',
       lastTitle: cur ? cur.title : '',
       lastSentAt: cur ? cur.sentAt : 0,
-      messageCount: cur ? cur.messages.length : 0
+      messageCount: cur ? (cur.messages || []).length : 0,
+      availableSelves,
+      selectedSelves,
+      filteredFoodCount: C.countRawMenuFoods(filtered),
+      totalFoodCount: cur ? C.countRawMenuFoods(cur.rawMenu) : 0
     });
+  }
+  if (req.method === 'POST' && req.path === '/admin/menu-selves') {
+    const saved = C.setSelectedSelves(db, now, b.selectedSelves);
+    const cur = C.getMenuDigest(db);
+    const filtered = cur ? C.filterRawMenu(cur.rawMenu, saved) : [];
+    return ok({ ok: true, selectedSelves: saved, filteredFoodCount: C.countRawMenuFoods(filtered) });
   }
   if (req.method === 'POST' && req.path === '/admin/menu-digest') {
     const prev = C.getMenuDigest(db);
-    if (!b.force && prev && b.weekStart && prev.weekStart === b.weekStart) {
+    const shouldBroadcast = b.broadcast !== false;
+    if (shouldBroadcast && !b.force && prev && b.weekStart && prev.weekStart === b.weekStart && prev.sentAt > 0) {
       return ok({ ok: true, alreadySent: true, sent: 0, failed: 0, subscribers: C.countBotSubs(db), weekStart: prev.weekStart });
     }
     const saved = C.saveMenuDigest(db, now, b);
+    if (!shouldBroadcast) {
+      return ok({ ok: true, cached: true, weekStart: saved.weekStart, availableSelves: saved.availableSelves, subscribers: C.countBotSubs(db) });
+    }
     const subs = C.listBotSubs(db);
-    return ok({ ok: true, weekStart: saved.weekStart, subscribers: subs.length }, { menuBroadcast: { subs, messages: saved.messages } });
+    const selectedSelves = C.getSelectedSelves(db);
+    const filteredMenu = C.filterRawMenu(saved.rawMenu, selectedSelves);
+    return ok(
+      { ok: true, weekStart: saved.weekStart, subscribers: subs.length, selectedSelves },
+      { menuBroadcast: { subs, digest: saved, filteredMenu, messages: saved.messages } }
+    );
   }
   if (req.method === 'POST' && req.path === '/admin/menu-broadcast') {
     const cur = C.getMenuDigest(db);
-    if (!cur || !cur.messages || !cur.messages.length) return { status: 404, body: { error: 'no_menu' } };
+    if (!cur || ((!cur.messages || !cur.messages.length) && (!cur.rawMenu || !cur.rawMenu.length))) {
+      return { status: 404, body: { error: 'no_menu' } };
+    }
+    const selectedSelves = C.getSelectedSelves(db);
+    const filteredMenu = C.filterRawMenu(cur.rawMenu, selectedSelves);
+    if (Array.isArray(cur.rawMenu) && cur.rawMenu.length && !filteredMenu.length) {
+      return { status: 400, body: { error: 'empty_selected_selves' } };
+    }
     const subs = C.listBotSubs(db);
-    return ok({ ok: true, weekStart: cur.weekStart, subscribers: subs.length }, { menuBroadcast: { subs, messages: cur.messages } });
+    return ok(
+      { ok: true, weekStart: cur.weekStart, subscribers: subs.length, selectedSelves },
+      { menuBroadcast: { subs, digest: cur, filteredMenu, messages: cur.messages || [] } }
+    );
+  }
+  if (req.method === 'POST' && req.path === '/admin/bot-broadcast') {
+    const text = String(b.text || '').trim();
+    if (!text) return { status: 400, body: { error: 'empty' } };
+    if ([...text].length > 3800) return { status: 400, body: { error: 'too_long' } };
+    const audience = b.audience === 'menu_subs' ? 'menu_subs' : 'all';
+    const chatIds = audience === 'menu_subs' ? C.listBotSubs(db) : C.listAllBotUsers(db);
+    if (!chatIds.length) return { status: 400, body: { error: 'no_users' } };
+    return ok(
+      { ok: true, audience, totalTargets: chatIds.length },
+      { botBroadcast: { chatIds, text, attachAppButton: b.attachAppButton !== false } }
+    );
   }
   if (req.method === 'POST' && req.path === '/admin/menu-trigger') {
-    const syncUrl = C.getSyncUrl(db, env);
+    const syncUrl = String(C.getSyncUrl(db, env) || '').replace(/\/+$/, '');
     if (!syncUrl) return { status: 400, body: { error: 'no_sync_url' } };
     try {
       const resp = await fetch(syncUrl + '/v1/menu/run', {
@@ -111,7 +158,7 @@ async function admin(db, now, req, env) {
     }
   }
   if (req.method === 'GET' && req.path === '/admin/menu-remote-status') {
-    const syncUrl = C.getSyncUrl(db, env);
+    const syncUrl = String(C.getSyncUrl(db, env) || '').replace(/\/+$/, '');
     if (!syncUrl) return { status: 400, body: { error: 'no_sync_url' } };
     try {
       const resp = await fetch(syncUrl + '/v1/menu/status', {

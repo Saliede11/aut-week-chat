@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { api } from './api.js';
 import * as C from './core.js';
-import { reply, parseCommand, buildMenuKeyboard, sendMenuChunks, broadcastMenuDigest, BOT_TEXT, hookOk, setup, tgApi, DEFAULT_WEB_URL } from './bot.js';
+import { reply, parseCommand, parseMenuCallback, buildMenuKeyboard, buildInteractiveMenuView, sendMenuChunks, broadcastMenuDigest, broadcastInteractiveMenu, broadcastAnnouncement, BOT_TEXT, hookOk, setup, tgApi, DEFAULT_WEB_URL } from './bot.js';
 import { probe } from './probe.js';
 import { loginTest } from './logintest.js';
 import { ADMIN_HTML } from './admin-ui.js';
@@ -91,22 +91,63 @@ export class Room extends DurableObject {
     const now = Date.now();
     if (!token || !update) return;
 
-    // Handle inline subscribe/unsubscribe buttons
+    // Handle inline glass menu navigation & subscribe/unsubscribe buttons
     const cb = update.callback_query;
     if (cb && cb.message && cb.message.chat && cb.message.chat.type === 'private') {
       const chatId = cb.message.chat.id;
-      const data = String(cb.data || '');
-      if (data === 'menu_sub' || data === 'menu_unsub') {
-        const active = data === 'menu_sub';
-        C.setBotSub(this.db, now, chatId, active);
+      const parsedCb = parseMenuCallback(cb.data);
+      if (parsedCb && parsedCb.kind === 'menu') {
+        const cur = C.getMenuDigest(this.db);
+        const selectedSelves = C.getSelectedSelves(this.db);
+        const filteredMenu = cur ? C.filterRawMenu(cur.rawMenu, selectedSelves) : [];
+        const sub = C.getBotSub(this.db, chatId) !== false;
+        const view = buildInteractiveMenuView({
+          digest: cur,
+          filteredMenu,
+          dayIdx: parsedCb.dayIdx,
+          meal: parsedCb.meal,
+          view: parsedCb.view,
+          webUrl,
+          subscribed: sub
+        });
         await tgApi(token, 'answerCallbackQuery', {
           callback_query_id: cb.id,
-          text: active ? 'ارسال خودکار منوی هفتگی فعال شد ✓' : 'ارسال خودکار منوی هفتگی لغو شد.'
+          ...(view ? {} : { text: 'منوی فعالی برای نمایش پیدا نشد.' })
         });
+        if (view) {
+          await tgApi(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: cb.message.message_id,
+            ...view
+          });
+        }
+        return;
+      }
+      if (parsedCb && parsedCb.kind === 'sub') {
+        C.setBotSub(this.db, now, chatId, parsedCb.active);
+        await tgApi(token, 'answerCallbackQuery', {
+          callback_query_id: cb.id,
+          text: parsedCb.active ? 'ارسال خودکار منوی هفتگی فعال شد ✓' : 'ارسال خودکار منوی هفتگی لغو شد.'
+        });
+        let nextMarkup = buildMenuKeyboard(webUrl, parsedCb.active);
+        if (parsedCb.hasMenuState) {
+          const cur = C.getMenuDigest(this.db);
+          const filteredMenu = cur ? C.filterRawMenu(cur.rawMenu, C.getSelectedSelves(this.db)) : [];
+          const view = buildInteractiveMenuView({
+            digest: cur,
+            filteredMenu,
+            dayIdx: parsedCb.dayIdx,
+            meal: parsedCb.meal,
+            view: parsedCb.view,
+            webUrl,
+            subscribed: parsedCb.active
+          });
+          if (view && view.reply_markup) nextMarkup = view.reply_markup;
+        }
         await tgApi(token, 'editMessageReplyMarkup', {
           chat_id: chatId,
           message_id: cb.message.message_id,
-          reply_markup: buildMenuKeyboard(webUrl, active)
+          reply_markup: nextMarkup
         });
       }
       return;
@@ -116,17 +157,24 @@ export class Room extends DurableObject {
     if (!parsed) return;
     const { chatId, cmd } = parsed;
 
-    if (cmd === '/start') {
-      // Auto-subscribe new users to the Tuesday digest (respect explicit prior opt-out)
-      if (C.getBotSub(this.db, chatId) === null) C.setBotSub(this.db, now, chatId, true);
-    } else if (cmd === '/menu_on') {
+    // Register first-time bot users without overriding an explicit prior opt-out
+    if (cmd === '/menu_on') {
       C.setBotSub(this.db, now, chatId, true);
     } else if (cmd === '/menu_off') {
       C.setBotSub(this.db, now, chatId, false);
-    } else if (cmd === '/menu') {
+    } else if (C.getBotSub(this.db, chatId) === null) {
+      C.setBotSub(this.db, now, chatId, true);
+    }
+
+    if (cmd === '/menu') {
       const cur = C.getMenuDigest(this.db);
       const sub = C.getBotSub(this.db, chatId) !== false;
-      if (cur && cur.messages && cur.messages.length) {
+      const filteredMenu = cur ? C.filterRawMenu(cur.rawMenu, C.getSelectedSelves(this.db)) : [];
+      const view = cur ? buildInteractiveMenuView({ digest: cur, filteredMenu, dayIdx: 0, meal: 'a', view: 'day', webUrl, subscribed: sub }) : null;
+      if (view) {
+        const res = await tgApi(token, 'sendMessage', { chat_id: chatId, ...view });
+        if (!res.ok && res.errorCode === 403) C.removeBotSub(this.db, chatId);
+      } else if (cur && cur.messages && cur.messages.length && !(cur.rawMenu && cur.rawMenu.length)) {
         const res = await sendMenuChunks(token, chatId, cur.messages, webUrl, sub);
         if (res.blocked) C.removeBotSub(this.db, chatId);
       } else {
@@ -163,7 +211,28 @@ export class Room extends DurableObject {
     if (r.broadcast) this.bcast({ t: 'msg', m: r.broadcast });
     if (r.broadcastLike) this.bcast({ t: 'like', ...r.broadcastLike });
     if (r.menuBroadcast && this.env.BOT_TOKEN) {
-      const d = await broadcastMenuDigest(this.env.BOT_TOKEN, r.menuBroadcast.subs, r.menuBroadcast.messages, this.env.WEB_URL || DEFAULT_WEB_URL);
+      const webUrl = this.env.WEB_URL || DEFAULT_WEB_URL;
+      const view = buildInteractiveMenuView({
+        digest: r.menuBroadcast.digest,
+        filteredMenu: r.menuBroadcast.filteredMenu,
+        dayIdx: 0,
+        meal: 'a',
+        view: 'day',
+        webUrl,
+        subscribed: true
+      });
+      const d = view
+        ? await broadcastInteractiveMenu(this.env.BOT_TOKEN, r.menuBroadcast.subs, view)
+        : await broadcastMenuDigest(this.env.BOT_TOKEN, r.menuBroadcast.subs, r.menuBroadcast.messages || [], webUrl);
+      for (const bid of d.blockedIds) C.removeBotSub(this.db, bid);
+      r.body = { ...r.body, sent: d.sent, failed: d.failed, removedBlocked: d.blockedIds.length, mode: view ? 'interactive' : 'chunks' };
+    }
+    if (r.botBroadcast && this.env.BOT_TOKEN) {
+      const webUrl = this.env.WEB_URL || DEFAULT_WEB_URL;
+      const d = await broadcastAnnouncement(this.env.BOT_TOKEN, r.botBroadcast.chatIds, r.botBroadcast.text, {
+        webUrl,
+        attachAppButton: r.botBroadcast.attachAppButton !== false
+      });
       for (const bid of d.blockedIds) C.removeBotSub(this.db, bid);
       r.body = { ...r.body, sent: d.sent, failed: d.failed, removedBlocked: d.blockedIds.length };
     }

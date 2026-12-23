@@ -408,18 +408,84 @@ export function listBotSubs(db) {
 export function countBotSubs(db) {
   return db.all('SELECT COUNT(*) AS n FROM bot_subs WHERE active = 1')[0].n;
 }
+export function listAllBotUsers(db) {
+  return db.all('SELECT chat_id FROM bot_subs').map((r) => String(r.chat_id));
+}
+export function countAllBotUsers(db) {
+  return db.all('SELECT COUNT(*) AS n FROM bot_subs')[0].n;
+}
+export function extractAvailableSelves(rawMenu) {
+  if (!Array.isArray(rawMenu)) return [];
+  const seen = new Set();
+  for (const day of rawMenu) {
+    for (const meal of ['lunch', 'dinner']) {
+      for (const row of (Array.isArray(day && day[meal]) ? day[meal] : [])) {
+        const name = cleanText(row && row.self).slice(0, 60);
+        if (name) seen.add(name);
+      }
+    }
+  }
+  return Array.from(seen);
+}
+export function filterRawMenu(rawMenu, selectedSelves) {
+  if (!Array.isArray(rawMenu)) return [];
+  const allow = Array.isArray(selectedSelves) && selectedSelves.length
+    ? new Set(selectedSelves.map((s) => cleanText(s)).filter(Boolean))
+    : null;
+  if (!allow) return rawMenu;
+  return rawMenu.map((day) => {
+    const lunch = (Array.isArray(day && day.lunch) ? day.lunch : []).filter((r) => r && allow.has(cleanText(r.self)));
+    const dinner = (Array.isArray(day && day.dinner) ? day.dinner : []).filter((r) => r && allow.has(cleanText(r.self)));
+    return { ...day, lunch, dinner };
+  }).filter((d) => d.lunch.length || d.dinner.length);
+}
+export function countRawMenuFoods(rawMenu) {
+  if (!Array.isArray(rawMenu)) return 0;
+  let total = 0;
+  for (const d of rawMenu) {
+    for (const meal of ['lunch', 'dinner']) {
+      for (const row of (Array.isArray(d && d[meal]) ? d[meal] : [])) {
+        if (Array.isArray(row && row.foods)) total += row.foods.length;
+      }
+    }
+  }
+  return total;
+}
+export function getSelectedSelves(db) {
+  const raw = getConfig(db, 'menu_selected_selves');
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.map((s) => cleanText(s).slice(0, 60)).filter(Boolean).slice(0, 40) : [];
+  } catch (_) { return []; }
+}
+export function setSelectedSelves(db, now, list) {
+  const cleaned = Array.isArray(list)
+    ? Array.from(new Set(list.map((s) => cleanText(s).slice(0, 60)).filter(Boolean))).slice(0, 40)
+    : [];
+  if (!cleaned.length) db.run('DELETE FROM config WHERE k = ?', 'menu_selected_selves');
+  else db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'menu_selected_selves', JSON.stringify(cleaned), now);
+  return cleaned;
+}
 export function saveMenuDigest(db, now, payload) {
+  const rawMenu = Array.isArray(payload && payload.rawMenu) ? payload.rawMenu.slice(0, 14) : [];
   const messages = Array.isArray(payload && payload.messages)
     ? payload.messages.map((m) => String(m || '').slice(0, 4096)).filter(Boolean).slice(0, 10)
     : [];
-  if (!messages.length) throw new ChatError('empty_menu', 400);
+  if (!messages.length && !rawMenu.length) throw new ChatError('empty_menu', 400);
+  const availFromPayload = Array.isArray(payload && payload.availableSelves)
+    ? payload.availableSelves.map((s) => cleanText(s).slice(0, 60)).filter(Boolean)
+    : [];
+  const availableSelves = Array.from(new Set([...extractAvailableSelves(rawMenu), ...availFromPayload])).slice(0, 40);
   const record = {
     weekStart: String((payload && payload.weekStart) || '').slice(0, 32),
     weekEnd: String((payload && payload.weekEnd) || '').slice(0, 32),
     title: cleanText((payload && payload.title) || 'منوی هفتگی سلف‌ها').slice(0, 140),
     messages,
-    rawMenu: Array.isArray(payload && payload.rawMenu) ? payload.rawMenu.slice(0, 14) : [],
-    sentAt: now
+    rawMenu,
+    availableSelves,
+    sentAt: payload && payload.broadcast === false ? ((getMenuDigest(db) || {}).sentAt || 0) : now,
+    updatedAt: now
   };
   db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'weekly_menu', JSON.stringify(record), now);
   return record;

@@ -1,4 +1,4 @@
-import { reply, broadcastMenuDigest, hookSecret, hookOk, setup, tgApi, DEFAULT_WEB_URL } from '../src/bot.js';
+import { reply, parseMenuCallback, buildInteractiveMenuView, broadcastMenuDigest, broadcastInteractiveMenu, broadcastAnnouncement, hookSecret, hookOk, setup, tgApi, DEFAULT_WEB_URL } from '../src/bot.js';
 import assert from 'node:assert/strict';
 
 const priv = (text) => ({ update_id: 1, message: { message_id: 1, chat: { id: 42, type: 'private' }, from: { id: 42 }, text } });
@@ -56,6 +56,30 @@ assert.deepEqual(bRes, { sent: 1, failed: 1, blockedIds: ['999'] });
 assert.equal(bCalls[0].parse_mode, 'HTML');
 assert.equal(bCalls[0].reply_markup, undefined);
 assert.ok(bCalls[1].reply_markup && bCalls[1].reply_markup.inline_keyboard.length === 2);
+// interactive glass menu view & callbacks
+assert.deepEqual(parseMenuCallback('md:2:l'), { kind: 'menu', view: 'day', dayIdx: 2, meal: 'l' });
+assert.deepEqual(parseMenuCallback('md:w:a'), { kind: 'menu', view: 'week', dayIdx: 0, meal: 'a' });
+assert.deepEqual(parseMenuCallback('menu_unsub:1:d'), { kind: 'sub', active: false, hasMenuState: true, view: 'day', dayIdx: 1, meal: 'd' });
+assert.deepEqual(parseMenuCallback('menu_sub'), { kind: 'sub', active: true, hasMenuState: false, view: 'day', dayIdx: 0, meal: 'a' });
+const menuSample = [
+  { date: '1405/10/05', dayIdx: 0, dayName: 'شنبه', lunch: [{ self: 'پلی‌فود', foods: ['جوجه <ویژه>'] }], dinner: [{ self: 'سلف برادران', foods: ['ماکارونی'] }] },
+  { date: '1405/10/06', dayIdx: 1, dayName: 'یکشنبه', lunch: [{ self: 'پلی‌فود', foods: ['کوبیده'] }], dinner: [] },
+  { date: '1405/10/07', dayIdx: 2, dayName: 'دوشنبه', lunch: [{ self: 'کلین‌فود', foods: ['ساندویچ'] }], dinner: [] }
+];
+const dv = buildInteractiveMenuView({ digest: { title: 'منوی هفته ۵ تا ۷ دی' }, filteredMenu: menuSample, dayIdx: 0, meal: 'l', view: 'day', webUrl: DEFAULT_WEB_URL, subscribed: true });
+assert.ok(dv.text.includes('<blockquote>') && dv.text.includes('جوجه &lt;ویژه&gt;') && !dv.text.includes('ماکارونی'));
+assert.ok(dv.reply_markup.inline_keyboard.flat().every((btn) => !btn.callback_data || Buffer.byteLength(btn.callback_data, 'utf8') <= 64));
+const wv = buildInteractiveMenuView({ digest: { title: 'منوی هفته ۵ تا ۷ دی' }, filteredMenu: menuSample, view: 'week', webUrl: DEFAULT_WEB_URL, subscribed: false });
+assert.ok(wv.text.includes('<blockquote expandable>') && wv.text.includes('کوبیده') && wv.text.includes('ساندویچ'));
+const iRes = await broadcastInteractiveMenu(T, ['111', '999'], dv, bf);
+assert.deepEqual(iRes, { sent: 1, failed: 1, blockedIds: ['999'] });
+// admin DM broadcast safely escapes HTML & supports optional web_app button
+const aCalls = [];
+const af = async (_url, o) => { const b = JSON.parse(o.body); aCalls.push(b); return { status: 200, json: async () => ({ ok: true }) }; };
+const aRes = await broadcastAnnouncement(T, ['111', '222'], 'مهم <تست> & اطلاع', { webUrl: DEFAULT_WEB_URL, attachAppButton: true, f: af });
+assert.deepEqual(aRes, { sent: 2, failed: 0, blockedIds: [] });
+assert.ok(aCalls[0].text.includes('&lt;تست&gt; &amp; اطلاع'));
+assert.equal(aCalls[0].reply_markup.inline_keyboard[0][0].web_app.url, DEFAULT_WEB_URL);
 // failures are reported without throwing and without the token
 const bad = async () => ({ status: 401, json: async () => ({ ok: false, description: 'Unauthorized' }) });
 assert.deepEqual(await tgApi(T, 'getMe', {}, bad), { ok: false, errorCode: 401, description: 'Unauthorized' });

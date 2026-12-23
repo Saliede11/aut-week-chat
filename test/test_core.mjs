@@ -163,13 +163,32 @@ C.setBotSub(db, T, '123456789', true);
 C.setBotSub(db, T, '987654321', true);
 C.setBotSub(db, T, '987654321', false);
 assert.equal(C.countBotSubs(db), 1);
+assert.equal(C.countAllBotUsers(db), 2);
 assert.deepEqual(C.listBotSubs(db), ['123456789']);
+assert.deepEqual(C.listAllBotUsers(db).sort(), ['123456789', '987654321']);
 assert.equal((await call('GET', '/admin/menu-status')).status, 401);
 assert.equal((await call('POST', '/admin/menu-digest', { body: { weekStart: '1405/10/05', messages: ['test'] } })).status, 401);
-r = await call('POST', '/admin/menu-digest', { key: 'adm-secret', body: { weekStart: '1405/10/05', weekEnd: '1405/10/11', title: 'منوی هفته', messages: ['<b>شنبه</b> ناهار: قورمه‌سبزی'] } });
+const sampleRawMenu = [
+  { date: '1405/10/05', dayIdx: 0, dayName: 'شنبه', lunch: [{ self: 'پلی‌فود', foods: ['جوجه'] }, { self: 'سلف خواهران', foods: ['قورمه'] }], dinner: [{ self: 'سلف برادران', foods: ['ماکارونی'] }] }
+];
+// dry-run cache (broadcast: false) populates availableSelves without sending
+r = await call('POST', '/admin/menu-digest', { key: 'adm-secret', body: { weekStart: '1405/10/05', title: 'منوی هفته', rawMenu: sampleRawMenu, broadcast: false } });
+assert.equal(r.status, 200);
+assert.equal(r.body.cached, true);
+assert.equal(r.menuBroadcast, undefined);
+assert.deepEqual((await call('GET', '/admin/menu-status', { key: 'adm-secret' })).body.availableSelves, ['پلی‌فود', 'سلف خواهران', 'سلف برادران']);
+// saving selectedSelves filters menu status and broadcast
+r = await call('POST', '/admin/menu-selves', { key: 'adm-secret', body: { selectedSelves: ['پلی‌فود', 'سلف برادران'] } });
+assert.equal(r.status, 200);
+assert.equal(r.body.filteredFoodCount, 2);
+assert.equal((await call('GET', '/admin/menu-status', { key: 'adm-secret' })).body.totalFoodCount, 3);
+// actual broadcast sends even if dry-run cached the same week first
+r = await call('POST', '/admin/menu-digest', { key: 'adm-secret', body: { weekStart: '1405/10/05', weekEnd: '1405/10/11', title: 'منوی هفته', messages: ['<b>شنبه</b> ناهار: قورمه‌سبزی'], rawMenu: sampleRawMenu } });
 assert.equal(r.status, 200);
 assert.equal(r.body.subscribers, 1);
 assert.deepEqual(r.menuBroadcast.subs, ['123456789']);
+assert.equal(r.menuBroadcast.filteredMenu[0].lunch.length, 1);
+assert.equal(r.menuBroadcast.filteredMenu[0].lunch[0].self, 'پلی‌فود');
 assert.equal((await call('GET', '/v1/menu')).body.menu.weekStart, '1405/10/05');
 assert.equal((await call('GET', '/admin/menu-status', { key: 'adm-secret' })).body.lastWeek, '1405/10/05');
 // duplicate week guard
@@ -182,8 +201,20 @@ assert.equal(r.menuBroadcast.messages[0], 'forced');
 r = await call('POST', '/admin/menu-broadcast', { key: 'adm-secret', body: {} });
 assert.equal(r.status, 200);
 assert.deepEqual(r.menuBroadcast.subs, ['123456789']);
+// admin bot DM broadcast targets all users or only menu subscribers
+assert.equal((await call('POST', '/admin/bot-broadcast', { body: { text: 'x' } })).status, 401);
+assert.equal((await call('POST', '/admin/bot-broadcast', { key: 'adm-secret', body: { text: '  ' } })).body.error, 'empty');
+r = await call('POST', '/admin/bot-broadcast', { key: 'adm-secret', body: { text: 'اطلاعیه برای همه', audience: 'all' } });
+assert.equal(r.status, 200);
+assert.equal(r.body.totalTargets, 2);
+assert.deepEqual(r.botBroadcast.chatIds.sort(), ['123456789', '987654321']);
+r = await call('POST', '/admin/bot-broadcast', { key: 'adm-secret', body: { text: 'اطلاعیه برای مشترکین', audience: 'menu_subs', attachAppButton: false } });
+assert.equal(r.body.totalTargets, 1);
+assert.equal(r.botBroadcast.attachAppButton, false);
 C.removeBotSub(db, '123456789');
+C.removeBotSub(db, '987654321');
 assert.equal(C.countBotSubs(db), 0);
+assert.equal(C.countAllBotUsers(db), 0);
 
 // a member erases their device (and linked sessions/likes)
 const f = await reg(); await call('POST', '/v1/nick', { token: f.token, body: { nick: 'رفتنی' } }); T += 3000;

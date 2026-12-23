@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { api } from './api.js';
 import * as C from './core.js';
-import { reply, hookOk, setup, tgApi, DEFAULT_WEB_URL } from './bot.js';
+import { reply, parseCommand, buildMenuKeyboard, sendMenuChunks, broadcastMenuDigest, BOT_TEXT, hookOk, setup, tgApi, DEFAULT_WEB_URL } from './bot.js';
 import { probe } from './probe.js';
 import { loginTest } from './logintest.js';
 import { ADMIN_HTML } from './admin-ui.js';
@@ -28,10 +28,8 @@ export default {
     };
     if (url.pathname === '/tg/hook' && request.method === 'POST') {
       if (!(await hookOk(request.headers.get('x-telegram-bot-api-secret-token'), env.BOT_TOKEN))) return json({ error: 'unauthorized' }, 401);
-      let update = null; try { update = await request.json(); } catch (e) { update = null; }
-      const r = reply(update, env.WEB_URL || DEFAULT_WEB_URL);
-      if (r) await tgApi(env.BOT_TOKEN, 'sendMessage', r);
-      return json({ ok: true });
+      const stub = env.ROOM.get(env.ROOM.idFromName('main'));
+      return await stub.fetch(new Request(request.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-aw-hook': '1' }, body: await request.text() }));
     }
     if (url.pathname === '/admin/tg-setup' && request.method === 'POST') {
       if (!(await adminOk())) return json({ error: 'unauthorized' }, 401);
@@ -87,8 +85,72 @@ export class Room extends DurableObject {
     if (this.db.all('SELECT 1 AS x FROM messages LIMIT 1').length || this.db.all('SELECT 1 AS x FROM relay LIMIT 1').length) await this.ensureAlarm();
   }
 
+  async _handleTgHook(update) {
+    const token = this.env.BOT_TOKEN;
+    const webUrl = this.env.WEB_URL || DEFAULT_WEB_URL;
+    const now = Date.now();
+    if (!token || !update) return;
+
+    // Handle inline subscribe/unsubscribe buttons
+    const cb = update.callback_query;
+    if (cb && cb.message && cb.message.chat && cb.message.chat.type === 'private') {
+      const chatId = cb.message.chat.id;
+      const data = String(cb.data || '');
+      if (data === 'menu_sub' || data === 'menu_unsub') {
+        const active = data === 'menu_sub';
+        C.setBotSub(this.db, now, chatId, active);
+        await tgApi(token, 'answerCallbackQuery', {
+          callback_query_id: cb.id,
+          text: active ? 'ارسال خودکار منوی هفتگی فعال شد ✓' : 'ارسال خودکار منوی هفتگی لغو شد.'
+        });
+        await tgApi(token, 'editMessageReplyMarkup', {
+          chat_id: chatId,
+          message_id: cb.message.message_id,
+          reply_markup: buildMenuKeyboard(webUrl, active)
+        });
+      }
+      return;
+    }
+
+    const parsed = parseCommand(update);
+    if (!parsed) return;
+    const { chatId, cmd } = parsed;
+
+    if (cmd === '/start') {
+      // Auto-subscribe new users to the Tuesday digest (respect explicit prior opt-out)
+      if (C.getBotSub(this.db, chatId) === null) C.setBotSub(this.db, now, chatId, true);
+    } else if (cmd === '/menu_on') {
+      C.setBotSub(this.db, now, chatId, true);
+    } else if (cmd === '/menu_off') {
+      C.setBotSub(this.db, now, chatId, false);
+    } else if (cmd === '/menu') {
+      const cur = C.getMenuDigest(this.db);
+      const sub = C.getBotSub(this.db, chatId) !== false;
+      if (cur && cur.messages && cur.messages.length) {
+        const res = await sendMenuChunks(token, chatId, cur.messages, webUrl, sub);
+        if (res.blocked) C.removeBotSub(this.db, chatId);
+      } else {
+        await tgApi(token, 'sendMessage', {
+          chat_id: chatId,
+          text: BOT_TEXT.menu_empty,
+          reply_markup: buildMenuKeyboard(webUrl, sub)
+        });
+      }
+      return;
+    }
+
+    const sub = C.getBotSub(this.db, chatId) !== false;
+    const r = reply(update, webUrl, sub);
+    if (r) await tgApi(token, 'sendMessage', r);
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === '/tg/hook' && request.headers.get('x-aw-hook') === '1') {
+      let update = null; try { update = await request.json(); } catch (_) {}
+      await this._handleTgHook(update);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+    }
     if (url.pathname === '/v1/ws') {
       if (request.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
       const pair = new WebSocketPair();
@@ -100,6 +162,11 @@ export class Room extends DurableObject {
     const r = await api(this.db, Date.now(), { method: request.method, path: url.pathname, search: url.searchParams, headers: request.headers, json: body }, this.env, request.headers.get('x-iph'));
     if (r.broadcast) this.bcast({ t: 'msg', m: r.broadcast });
     if (r.broadcastLike) this.bcast({ t: 'like', ...r.broadcastLike });
+    if (r.menuBroadcast && this.env.BOT_TOKEN) {
+      const d = await broadcastMenuDigest(this.env.BOT_TOKEN, r.menuBroadcast.subs, r.menuBroadcast.messages, this.env.WEB_URL || DEFAULT_WEB_URL);
+      for (const bid of d.blockedIds) C.removeBotSub(this.db, bid);
+      r.body = { ...r.body, sent: d.sent, failed: d.failed, removedBlocked: d.blockedIds.length };
+    }
     if (r.broadcast || r.relayPut) await this.ensureAlarm();
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   }

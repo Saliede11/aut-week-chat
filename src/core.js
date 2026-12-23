@@ -43,6 +43,8 @@ export function migrate(db) {
   try { db.run('ALTER TABLE messages ADD COLUMN likes INTEGER DEFAULT 0'); } catch (e) { /* already there */ }
   try { db.run('ALTER TABLE messages ADD COLUMN is_admin INTEGER DEFAULT 0'); } catch (e) { /* already there */ }
   db.run('CREATE UNIQUE INDEX IF NOT EXISTS devices_tg ON devices(tg)');
+  db.run('CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY, v TEXT NOT NULL, ts INTEGER NOT NULL)');
+  db.run('CREATE TABLE IF NOT EXISTS bot_subs(chat_id TEXT PRIMARY KEY, active INTEGER DEFAULT 1, updated_at INTEGER NOT NULL)');
 }
 
 // ---- helpers
@@ -350,4 +352,80 @@ export function removeMessage(db, id) {
   db.run('DELETE FROM likes WHERE msg = ?', mid);
   db.run('DELETE FROM reports WHERE msg = ?', mid);
   db.run('DELETE FROM messages WHERE id = ?', mid);
+}
+
+// ---- Global runtime configuration (e.g. direct sync server URL set from Admin Panel)
+export function cleanSyncUrl(raw) {
+  const u = String(raw == null ? '' : raw).trim().replace(/\/+$/, '');
+  if (!u) return '';
+  if (u.length > 300 || /[\s\u0000-\u001f]/.test(u)) throw new ChatError('bad_url');
+  let p;
+  try { p = new URL(u); } catch (e) { throw new ChatError('bad_url'); }
+  const local = p.hostname === 'localhost' || p.hostname === '127.0.0.1';
+  if (p.protocol !== 'https:' && !(p.protocol === 'http:' && local)) throw new ChatError('bad_url');
+  return u;
+}
+export function getConfig(db, k) {
+  const row = db.all('SELECT v FROM config WHERE k = ?', String(k))[0];
+  return row ? String(row.v || '') : '';
+}
+export function setSyncUrl(db, now, raw) {
+  const u = cleanSyncUrl(raw);
+  if (!u) db.run('DELETE FROM config WHERE k = ?', 'sync_url');
+  else db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'sync_url', u, now);
+  return u;
+}
+export function getSyncUrl(db, env) {
+  return getConfig(db, 'sync_url') || String((env && env.SYNC_API_URL) || '').trim().replace(/\/+$/, '');
+}
+
+// ---- Weekly food menu digest subscriptions & cache (no message content is ever stored)
+function normChatId(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  return /^-?\d{3,20}$/.test(s) ? s : '';
+}
+export function setBotSub(db, now, chatId, active = true) {
+  const id = normChatId(chatId);
+  if (!id) return false;
+  if (active) db.run('INSERT OR REPLACE INTO bot_subs(chat_id, active, updated_at) VALUES(?, 1, ?)', id, now);
+  else db.run('INSERT OR REPLACE INTO bot_subs(chat_id, active, updated_at) VALUES(?, 0, ?)', id, now);
+  return true;
+}
+export function getBotSub(db, chatId) {
+  const id = normChatId(chatId);
+  if (!id) return null;
+  const r = db.all('SELECT active FROM bot_subs WHERE chat_id = ?', id)[0];
+  return r ? !!r.active : null;
+}
+export function removeBotSub(db, chatId) {
+  const id = normChatId(chatId);
+  if (!id) return;
+  db.run('DELETE FROM bot_subs WHERE chat_id = ?', id);
+}
+export function listBotSubs(db) {
+  return db.all('SELECT chat_id FROM bot_subs WHERE active = 1').map((r) => String(r.chat_id));
+}
+export function countBotSubs(db) {
+  return db.all('SELECT COUNT(*) AS n FROM bot_subs WHERE active = 1')[0].n;
+}
+export function saveMenuDigest(db, now, payload) {
+  const messages = Array.isArray(payload && payload.messages)
+    ? payload.messages.map((m) => String(m || '').slice(0, 4096)).filter(Boolean).slice(0, 10)
+    : [];
+  if (!messages.length) throw new ChatError('empty_menu', 400);
+  const record = {
+    weekStart: String((payload && payload.weekStart) || '').slice(0, 32),
+    weekEnd: String((payload && payload.weekEnd) || '').slice(0, 32),
+    title: cleanText((payload && payload.title) || 'منوی هفتگی سلف‌ها').slice(0, 140),
+    messages,
+    rawMenu: Array.isArray(payload && payload.rawMenu) ? payload.rawMenu.slice(0, 14) : [],
+    sentAt: now
+  };
+  db.run('INSERT OR REPLACE INTO config(k, v, ts) VALUES(?, ?, ?)', 'weekly_menu', JSON.stringify(record), now);
+  return record;
+}
+export function getMenuDigest(db) {
+  const raw = getConfig(db, 'weekly_menu');
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch (_) { return null; }
 }

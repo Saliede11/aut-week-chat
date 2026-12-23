@@ -78,6 +78,17 @@ th{color:var(--mut);font-weight:600}
     <section id="tab-overview" class="list">
       <div class="grid4" id="statsGrid"></div>
       <div class="card">
+        <h2>آدرس سرور همگام‌سازی مستقیم (برای همهٔ کاربران)</h2>
+        <p class="msg">آدرس تانل یا سرور (مثلاً <code>https://xxxx-8787.inc1.devtunnels.ms</code>) را اینجا ذخیره کنید تا همهٔ کاربران خودکار و بدون تنظیم دستی به آن وصل شوند.</p>
+        <form id="syncUrlForm" class="row">
+          <input id="syncUrlInp" dir="ltr" type="url" placeholder="https://xxxx-8787.inc1.devtunnels.ms" style="flex:1">
+          <button class="btn" id="syncUrlSaveBtn" type="submit">ذخیره برای همه</button>
+          <button class="btn sec" id="syncCheckBtn" type="button">تست /health</button>
+          <button class="btn bad" id="syncUrlClearBtn" type="button">حذف آدرس</button>
+        </form>
+        <div class="msg" id="syncUrlMsg"></div>
+      </div>
+      <div class="card">
         <h2>ارسال اعلان رسمی در چت</h2>
         <p class="msg">پیام با برچسب «مدیریت» در چت و نوار پیش‌نمایش صفحه هفته نمایش داده می‌شود (تا ۲۴۰ نویسه).</p>
         <form id="annForm" class="row">
@@ -115,12 +126,24 @@ th{color:var(--mut);font-weight:600}
     <section id="tab-bot" class="list" hidden>
       <div class="card">
         <h2>راه‌اندازی خودکار ربات تلگرام (Bot Setup)</h2>
-        <p class="msg">تنظیم Webhook، دکمه منو، دستورات و توضیحات ربات با یک کلیک.</p>
+        <p class="msg">تنظیم Webhook، دکمه منو، دستورات و توضیحات ربات با یک کلیک (بعد از این آپدیت یک‌بار بزنید تا دستورات <code>/menu</code> و دکمه‌های اشتراک فعال شوند).</p>
         <form id="tgForm" class="row">
           <input id="webUrlInp" dir="ltr" placeholder="https://saliede11.github.io/aut-week-web/" style="flex:1">
           <button class="btn" type="submit">اعمال تنظیمات ربات</button>
         </form>
         <pre id="tgOut" dir="ltr" style="margin:0;font-size:11.5px;color:var(--mut);overflow-x:auto"></pre>
+      </div>
+      <div class="card">
+        <h2>منوی هفتگی خودکار سلف‌ها (سه‌شنبه‌ها)</h2>
+        <p class="msg">سرور لپ‌تاپ از ساعت ۰۰:۰۰ سه‌شنبه (به‌وقت تهران) منوی هفتهٔ آینده را بررسی می‌کند و به‌محض بارگذاری، جدول مقایسهٔ ناهار و شام را برای همهٔ مشترکین در پی‌وی ربات می‌فرستد.</p>
+        <div class="grid4" id="menuStatsGrid"></div>
+        <div class="row">
+          <button class="btn" id="menuRunSendBtn" type="button">بررسی و ارسال الان</button>
+          <button class="btn sec" id="menuRunTestBtn" type="button">بررسی بدون ارسال (تست)</button>
+          <button class="btn sec" id="menuBroadcastBtn" type="button">ارسال مجدد آخرین منو</button>
+        </div>
+        <div class="msg" id="menuMsg"></div>
+        <pre id="menuPreview" hidden style="margin:0;padding:12px;background:var(--s2);border:1px solid var(--line);border-radius:12px;font-family:inherit;font-size:12.5px;white-space:pre-wrap;max-height:320px;overflow-y:auto"></pre>
       </div>
       <div class="card">
         <h2>بررسی دسترسی شبکه به سامانه‌های دانشگاه</h2>
@@ -129,14 +152,6 @@ th{color:var(--mut);font-weight:600}
           <button class="btn sec" id="probeBtn" type="button">تست اتصال</button>
         </div>
         <pre id="probeOut" dir="ltr" style="margin:0;font-size:11.5px;color:var(--mut);overflow-x:auto"></pre>
-      </div>
-      <div class="card">
-        <h2>بررسی سلامت سرور همگام‌سازی مستقیم (VPS / Tunnel)</h2>
-        <div class="row">
-          <input id="syncCheckInp" dir="ltr" placeholder="https://sync.yourdomain.ir" style="flex:1">
-          <button class="btn sec" id="syncCheckBtn" type="button">تست /health</button>
-        </div>
-        <div class="msg" id="syncCheckMsg"></div>
       </div>
     </section>
   </main>
@@ -164,7 +179,16 @@ function fmtDate(ms){
 }
 async function loadAll(){
   $('loginCard').hidden=true;$('panel').hidden=false;$('hdrAct').hidden=false;
-  const [st,ms,dv]=await Promise.all([req('/admin/stats'),req('/admin/messages'),req('/admin/devices')]);
+  const [st,ms,dv,mn]=await Promise.all([req('/admin/stats'),req('/admin/messages'),req('/admin/devices'),req('/admin/menu-status')]);
+  if(mn&&mn.ok){
+    const m=mn.body;
+    $('menuStatsGrid').innerHTML=[
+      ['مشترکین فعال منو',m.subscribers||0],
+      ['آخرین هفتهٔ ارسالی',m.lastWeek||'—'],
+      ['تعداد پیام‌ها',m.messageCount||0],
+      ['زمان آخرین ارسال',fmtDate(m.lastSentAt)]
+    ].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong style="font-size:17px">'+esc(fa(x[1]))+'</strong></div>').join('');
+  }
   if(st.ok){
     const s=st.body;
     $('statsGrid').innerHTML=[
@@ -173,6 +197,7 @@ async function loadAll(){
       ['پیام گزارش‌شده',s.reportedMessages||0],['مسدودشده‌ها',s.banned]
     ].map(x=>'<div class="stat"><small>'+x[0]+'</small><strong>'+fa(x[1])+'</strong></div>').join('');
     if(!$('webUrlInp').value&&s.webUrl)$('webUrlInp').value=s.webUrl;
+    if(document.activeElement!==$('syncUrlInp'))$('syncUrlInp').value=s.syncUrl||'';
     $('breakdown').innerHTML=[...(s.byPlatform||[]).map(x=>['پلتفرم: '+(x.k||'—'),x.n]),...(s.byOs||[]).slice(0,8).map(x=>[x.k||'—',x.n])]
       .map(x=>'<span class="pill">'+esc(x[0])+' ('+fa(x[1])+')</span>').join('')||'<span class="msg">داده‌ای نیست</span>';
   }
@@ -234,11 +259,83 @@ $('probeBtn').onclick=async()=>{
   const r=await req('/admin/probe','POST',{url:$('probeUrlInp').value.trim()});
   $('probeOut').textContent=JSON.stringify(r.body,null,2);
 };
+$('syncUrlForm').onsubmit=async e=>{
+  e.preventDefault();
+  const u=$('syncUrlInp').value.trim().replace(/\\/+$/,'');
+  $('syncUrlMsg').className='msg';$('syncUrlMsg').textContent='در حال ذخیره...';
+  const r=await req('/admin/sync-url','POST',{syncUrl:u});
+  $('syncUrlMsg').className='msg '+(r.ok?'ok':'err');
+  $('syncUrlMsg').textContent=r.ok?(r.body.syncUrl?'آدرس برای همهٔ کاربران ذخیره و فعال شد ✓':'آدرس سرور پاک شد.'):('خطا: '+(r.body.error==='bad_url'?'آدرس باید با https:// معتبر شروع شود.':(r.body.error||r.status)));
+  if(r.ok)$('syncUrlInp').value=r.body.syncUrl||'';
+};
+$('syncUrlClearBtn').onclick=async()=>{
+  if(!confirm('آدرس سرور همگام‌سازی برای همهٔ کاربران پاک شود؟'))return;
+  const r=await req('/admin/sync-url','POST',{syncUrl:''});
+  $('syncUrlMsg').className='msg '+(r.ok?'ok':'err');
+  $('syncUrlMsg').textContent=r.ok?'آدرس سرور همگام‌سازی پاک شد.':'خطا در پاک کردن آدرس';
+  if(r.ok)$('syncUrlInp').value='';
+};
 $('syncCheckBtn').onclick=async()=>{
-  const u=$('syncCheckInp').value.trim().replace(/\\/+$/,'');if(!u)return;
-  $('syncCheckMsg').textContent='در حال تست...';
-  try{const r=await fetch(u+'/health');const j=await r.json();$('syncCheckMsg').className='msg '+(j.ok?'ok':'err');$('syncCheckMsg').textContent=j.ok?'سرور همگام‌سازی سالم و فعال است ✓':'پاسخ نامعتبر';}
-  catch(_){$('syncCheckMsg').className='msg err';$('syncCheckMsg').textContent='اتصال برقرار نشد.';}
+  const u=$('syncUrlInp').value.trim().replace(/\\/+$/,'');if(!u)return;
+  $('syncUrlMsg').className='msg';$('syncUrlMsg').textContent='در حال تست...';
+  try{const r=await fetch(u+'/health');const j=await r.json();$('syncUrlMsg').className='msg '+(j.ok?'ok':'err');$('syncUrlMsg').textContent=j.ok?'سرور همگام‌سازی سالم و فعال است ✓':'پاسخ نامعتبر';}
+  catch(_){$('syncUrlMsg').className='msg err';$('syncUrlMsg').textContent='اتصال به سرور برقرار نشد (مطمئن شوید Start-Server.bat و تانل باز هستند).';}
+};
+let menuPollTimer=null;
+function stopMenuPoll(){if(menuPollTimer){clearInterval(menuPollTimer);menuPollTimer=null;}}
+function setMenuBtnsDisabled(dis){['menuRunSendBtn','menuRunTestBtn','menuBroadcastBtn'].forEach(id=>{const el=$(id);if(el)el.disabled=dis;});}
+function mapMenuStatus(st){
+  if(st==='sent')return {cls:'ok',txt:'بررسی انجام شد و منو برای مشترکین ارسال گردید ✓'};
+  if(st==='preview_ok')return {cls:'ok',txt:'تست موفق بود ✓ پیش‌نمایش منوی استخراج‌شده در کادر زیر:'};
+  if(st==='not_published')return {cls:'warn',txt:'منوی هفتهٔ بعد هنوز از سمت دانشگاه بارگذاری نشده است.'};
+  if(st==='already_sent')return {cls:'ok',txt:'منوی این هفته قبلاً ارسال شده بود.'};
+  if(st==='captcha_needed')return {cls:'err',txt:'ورود به سایت غذا نیاز به کپچا دارد؛ یک‌بار از داخل برنامه همگام‌سازی کنید و دوباره بزنید.'};
+  if(st==='login_needed')return {cls:'err',txt:'نشست سایت غذا منقضی شده؛ یک‌بار از داخل برنامه وارد شوید.'};
+  if(st==='no_vault')return {cls:'err',txt:'هیچ نشست ذخیره‌شده‌ای روی سرور لپ‌تاپ پیدا نشد؛ یک‌بار از داخل برنامه وصل شوید.'};
+  if(st==='unconfigured')return {cls:'err',txt:'CHAT_SERVER_URL یا CHAT_ADMIN_KEY در فایل .env لپ‌تاپ تنظیم نشده است.'};
+  return {cls:'err',txt:'خطا در بررسی منو: '+(st||'نامشخص')};
+}
+async function startMenuScan(dryRun){
+  if(!dryRun&&!confirm('الان منوی هفتهٔ آینده از سایت غذا خوانده شده و برای همهٔ مشترکین فعال ربات ارسال شود؟'))return;
+  stopMenuPoll();setMenuBtnsDisabled(true);
+  $('menuPreview').hidden=true;
+  $('menuMsg').className='msg';$('menuMsg').textContent='در حال ارسال فرمان به سرور لپ‌تاپ...';
+  const r=await req('/admin/menu-trigger','POST',{force:true,dryRun:!!dryRun});
+  if(!r.ok){
+    setMenuBtnsDisabled(false);
+    const err=r.body&&r.body.error;
+    $('menuMsg').className='msg err';
+    $('menuMsg').textContent=err==='no_sync_url'?'ابتدا در تب آمار و اعلان آدرس سرور لپ‌تاپ را ذخیره کنید.':err==='sync_unreachable'?'اتصال به سرور لپ‌تاپ برقرار نشد (Start-Server.bat و تانل باید باز باشند).':(r.status===401?'CHAT_ADMIN_KEY لپ‌تاپ با ADMIN_KEY کلودفلر برابر نیست.':('خطا: '+(err||r.status)));
+    return;
+  }
+  $('menuMsg').textContent='در حال اسکن سلف‌ها روی لپ‌تاپ... (ممکن است ۲۰ تا ۵۰ ثانیه طول بکشد)';
+  let tries=0;
+  menuPollTimer=setInterval(async()=>{
+    tries++;
+    if(tries>40){stopMenuPoll();setMenuBtnsDisabled(false);$('menuMsg').className='msg err';$('menuMsg').textContent='زمان انتظار تمام شد؛ پنجرهٔ سرور لپ‌تاپ را بررسی کنید.';return;}
+    try{
+      const sr=await req('/admin/menu-remote-status');
+      if(!sr.ok)return;
+      const d=sr.body||{};
+      if(d.running)return;
+      stopMenuPoll();setMenuBtnsDisabled(false);
+      const info=mapMenuStatus(d.lastStatus);
+      $('menuMsg').className='msg '+info.cls;
+      $('menuMsg').textContent=info.txt+(d.lastCount?' ('+fa(d.lastCount)+' مورد غذا)':'')+(d.lastError?' — '+d.lastError:'');
+      if(d.lastPreview){$('menuPreview').textContent=d.lastPreview;$('menuPreview').hidden=false;}
+      loadAll();
+    }catch(_){}
+  },2500);
+}
+$('menuRunSendBtn').onclick=()=>startMenuScan(false);
+$('menuRunTestBtn').onclick=()=>startMenuScan(true);
+$('menuBroadcastBtn').onclick=async()=>{
+  if(!confirm('آخرین منوی ذخیره‌شده دوباره برای همهٔ مشترکین فعال ربات ارسال شود؟'))return;
+  $('menuMsg').className='msg';$('menuMsg').textContent='در حال ارسال...';
+  const r=await req('/admin/menu-broadcast','POST',{});
+  $('menuMsg').className='msg '+(r.ok?'ok':'err');
+  $('menuMsg').textContent=r.ok?('ارسال شد ✓ موفق: '+fa(r.body.sent||0)+' | ناموفق: '+fa(r.body.failed||0)):('خطا: '+(r.body.error==='no_menu'?'هنوز هیچ منویی ذخیره نشده است.':(r.body.error||r.status)));
+  if(r.ok)loadAll();
 };
 if(KEY)loadAll().catch(()=>{});
 </script>

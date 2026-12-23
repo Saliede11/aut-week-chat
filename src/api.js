@@ -17,6 +17,7 @@ export async function api(db, now, req, env, ipHash) {
       return ok(res);
     }
     if (method === 'GET' && path === '/v1/config') return ok({ syncUrl: C.getSyncUrl(db, env) });
+    if (method === 'GET' && path === '/v1/menu') return ok({ menu: C.getMenuDigest(db) });
     if (path.startsWith('/relay/')) return await relay(db, now, req, ipHash);
     if (!path.startsWith('/v1/')) return { status: 404, body: { error: 'not_found' } };
     const d = await who(db, now, req, env);
@@ -64,10 +65,64 @@ async function admin(db, now, req, env) {
   if (!env.ADMIN_KEY || !key || (await C.sha256(key)) !== (await C.sha256(env.ADMIN_KEY))) return { status: 401, body: { error: 'unauthorized' } };
   const b = req.json || {};
   if (req.method === 'GET' && req.path === '/admin/stats') {
-    return ok({ ...C.stats(db, now), hasBotToken: !!env.BOT_TOKEN, webUrl: env.WEB_URL || 'https://saliede11.github.io/aut-week-web/', syncUrl: C.getSyncUrl(db, env) });
+    return ok({ ...C.stats(db, now), hasBotToken: !!env.BOT_TOKEN, webUrl: env.WEB_URL || 'https://saliede11.github.io/aut-week-web/', syncUrl: C.getSyncUrl(db, env), menuSubs: C.countBotSubs(db) });
   }
   if (req.method === 'POST' && req.path === '/admin/sync-url') {
     return ok({ syncUrl: C.setSyncUrl(db, now, b.syncUrl) });
+  }
+  if (req.method === 'GET' && req.path === '/admin/menu-status') {
+    const cur = C.getMenuDigest(db);
+    return ok({
+      subscribers: C.countBotSubs(db),
+      lastWeek: cur ? cur.weekStart : '',
+      lastTitle: cur ? cur.title : '',
+      lastSentAt: cur ? cur.sentAt : 0,
+      messageCount: cur ? cur.messages.length : 0
+    });
+  }
+  if (req.method === 'POST' && req.path === '/admin/menu-digest') {
+    const prev = C.getMenuDigest(db);
+    if (!b.force && prev && b.weekStart && prev.weekStart === b.weekStart) {
+      return ok({ ok: true, alreadySent: true, sent: 0, failed: 0, subscribers: C.countBotSubs(db), weekStart: prev.weekStart });
+    }
+    const saved = C.saveMenuDigest(db, now, b);
+    const subs = C.listBotSubs(db);
+    return ok({ ok: true, weekStart: saved.weekStart, subscribers: subs.length }, { menuBroadcast: { subs, messages: saved.messages } });
+  }
+  if (req.method === 'POST' && req.path === '/admin/menu-broadcast') {
+    const cur = C.getMenuDigest(db);
+    if (!cur || !cur.messages || !cur.messages.length) return { status: 404, body: { error: 'no_menu' } };
+    const subs = C.listBotSubs(db);
+    return ok({ ok: true, weekStart: cur.weekStart, subscribers: subs.length }, { menuBroadcast: { subs, messages: cur.messages } });
+  }
+  if (req.method === 'POST' && req.path === '/admin/menu-trigger') {
+    const syncUrl = C.getSyncUrl(db, env);
+    if (!syncUrl) return { status: 400, body: { error: 'no_sync_url' } };
+    try {
+      const resp = await fetch(syncUrl + '/v1/menu/run', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': 'Bearer ' + env.ADMIN_KEY },
+        body: JSON.stringify({ force: b.force !== false, dryRun: !!b.dryRun, async: true })
+      });
+      const j = await resp.json().catch(() => ({}));
+      return { status: resp.ok ? 200 : resp.status, body: j };
+    } catch (_) {
+      return { status: 502, body: { error: 'sync_unreachable' } };
+    }
+  }
+  if (req.method === 'GET' && req.path === '/admin/menu-remote-status') {
+    const syncUrl = C.getSyncUrl(db, env);
+    if (!syncUrl) return { status: 400, body: { error: 'no_sync_url' } };
+    try {
+      const resp = await fetch(syncUrl + '/v1/menu/status', {
+        method: 'GET',
+        headers: { 'authorization': 'Bearer ' + env.ADMIN_KEY }
+      });
+      const j = await resp.json().catch(() => ({}));
+      return { status: resp.ok ? 200 : resp.status, body: j };
+    } catch (_) {
+      return { status: 502, body: { error: 'sync_unreachable' } };
+    }
   }
   if (req.method === 'GET' && req.path === '/admin/devices') return ok({ devices: C.deviceList(db) });
   if (req.method === 'GET' && req.path === '/admin/messages') {
